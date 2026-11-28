@@ -108,7 +108,15 @@ export default async function CoursePage({ params }) {
       </section>
 
       <footer className="course-footer">
-        SPEKTOR © 2026
+        <div>SPEKTOR © 2026</div>
+
+        <div className="footer-links">
+          <a href="https://t.me/spektor_mng" target="_blank" rel="noopener noreferrer">
+            ТЕХНИЧЕСКАЯ ПОДДЕРЖКА
+          </a>
+          <Link href="/terms">ПОЛЬЗОВАТЕЛЬСКОЕ СОГЛАШЕНИЕ</Link>
+          <Link href="/privacy">ПОЛИТИКА КОНФИДЕНЦИАЛЬНОСТИ</Link>
+        </div>
       </footer>
 
       <style>{`
@@ -308,6 +316,29 @@ export default async function CoursePage({ params }) {
           color: #666;
           font-size: 11px;
           letter-spacing: 2px;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 20px;
+          flex-wrap: wrap;
+        }
+
+        .footer-links {
+          display: flex;
+          gap: 22px;
+          flex-wrap: wrap;
+        }
+
+        .footer-links a {
+          color: #888;
+          text-decoration: none;
+          font-size: 10px;
+          letter-spacing: 1px;
+          transition: color 0.2s;
+        }
+
+        .footer-links a:hover {
+          color: #c7ff4d;
         }
 
         @media (max-width: 600px) {
@@ -348,8 +379,19 @@ export default async function CoursePage({ params }) {
           .course-price {
             font-size: 24px;
           }
+
+          .course-footer {
+            align-items: flex-start;
+            flex-direction: column;
+          }
+
+          .footer-links {
+            flex-direction: column;
+            gap: 14px;
+          }
         }
       `}</style>
     </main>
   );
 }
+</style>
