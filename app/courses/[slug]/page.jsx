@@ -44,7 +44,6 @@ export default async function CoursePage({ params }) {
       </header>
 
       <section className="course-content">
-
         {isSoon ? (
           <div className="maintenance-visual">
             <div className="maintenance-glow" />
@@ -111,7 +110,11 @@ export default async function CoursePage({ params }) {
         <div>SPEKTOR © 2026</div>
 
         <div className="footer-links">
-          <a href="https://t.me/spektor_mng" target="_blank" rel="noopener noreferrer">
+          <a
+            href="https://t.me/spektor_mng"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             ТЕХНИЧЕСКАЯ ПОДДЕРЖКА
           </a>
           <Link href="/terms">ПОЛЬЗОВАТЕЛЬСКОЕ СОГЛАШЕНИЕ</Link>
@@ -394,4 +397,3 @@ export default async function CoursePage({ params }) {
     </main>
   );
 }
-</style>
