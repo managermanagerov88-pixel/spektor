@@ -29,6 +29,8 @@ export default function Home() {
   const [authStatus, setAuthStatus] = useState("ПРОВЕРКА TELEGRAM...");
   const [courses, setCourses] = useState([]);
   const [coursesStatus, setCoursesStatus] = useState("ЗАГРУЗКА КУРСОВ...");
+  const [myCourses, setMyCourses] = useState([]);
+  const [myCoursesStatus, setMyCoursesStatus] = useState("");
 
   useEffect(() => {
     const handleScroll = () => {
@@ -42,6 +44,7 @@ export default function Home() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
+  // Загрузка общего каталога
   useEffect(() => {
     let cancelled = false;
 
@@ -92,6 +95,7 @@ export default function Home() {
     };
   }, []);
 
+  // Авторизация через Telegram
   useEffect(() => {
     let timer = null;
     let attempts = 0;
@@ -165,6 +169,68 @@ export default function Home() {
     };
   }, []);
 
+  // Загрузка оплаченных курсов пользователя
+  useEffect(() => {
+    if (!user) return;
+
+    let cancelled = false;
+
+    const loadMyCourses = async () => {
+      setMyCoursesStatus("ЗАГРУЗКА ПОКУПОК...");
+
+      try {
+        const initData = window.Telegram?.WebApp?.initData;
+
+        if (!initData) {
+          throw new Error("НЕ УДАЛОСЬ ПОЛУЧИТЬ ДАННЫЕ TELEGRAM");
+        }
+
+        const response = await fetch(
+          `/api/purchases?initData=${encodeURIComponent(initData)}`,
+          {
+            method: "GET",
+            cache: "no-store"
+          }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success || !Array.isArray(data.courses)) {
+          throw new Error(data.error || "НЕ УДАЛОСЬ ЗАГРУЗИТЬ ПОКУПКИ");
+        }
+
+        const loaded = data.courses
+          .filter((course) => courseSettings[course.slug])
+          .map((course) => {
+            const settings = courseSettings[course.slug];
+
+            return {
+              ...course,
+              subtitle: settings.subtitle,
+              visual: settings.visual
+            };
+          });
+
+        if (!cancelled) {
+          setMyCourses(loaded);
+          setMyCoursesStatus("");
+        }
+      } catch (error) {
+        console.error("My courses loading error:", error);
+
+        if (!cancelled) {
+          setMyCoursesStatus("НЕ УДАЛОСЬ ЗАГРУЗИТЬ ПОКУПКИ");
+        }
+      }
+    };
+
+    loadMyCourses();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
   return (
     <main className="site">
       <style>{`
@@ -200,7 +266,7 @@ export default function Home() {
           transition: opacity 0.15s linear;
         }
 
-        .header, .hero, .catalog, .footer {
+        .header, .hero, .catalog, .my-courses-section, .footer {
           position: relative;
           z-index: 1;
         }
@@ -267,6 +333,93 @@ export default function Home() {
           line-height: 1.7;
           max-width: 430px;
           margin-top: 28px;
+        }
+
+        .my-courses-section {
+          padding: 35px 7% 65px;
+          max-width: 1200px;
+          margin: auto;
+        }
+
+        .my-courses-label {
+          color: #c7ff4d;
+          font-size: 11px;
+          letter-spacing: 4px;
+          margin-bottom: 16px;
+        }
+
+        .my-courses-section h2 {
+          font-size: clamp(30px, 5vw, 48px);
+          margin: 0 0 30px;
+          letter-spacing: -1.5px;
+        }
+
+        .my-courses-empty {
+          border: 1px solid #292929;
+          background: #101010;
+          padding: 28px;
+          color: #888;
+          font-size: 13px;
+          line-height: 1.7;
+        }
+
+        .my-courses-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 22px;
+        }
+
+        .my-course-card {
+          display: block;
+          background: #111;
+          border: 1px solid #292929;
+          border-radius: 8px;
+          overflow: hidden;
+          color: inherit;
+          text-decoration: none;
+          transition: border-color .3s, transform .3s;
+        }
+
+        .my-course-card:hover {
+          border-color: #c7ff4d;
+          transform: translateY(-4px);
+        }
+
+        .my-course-cover {
+          aspect-ratio: 16 / 9;
+          overflow: hidden;
+          background: #101010;
+          border-bottom: 1px solid #292929;
+        }
+
+        .my-course-cover img {
+          display: block;
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+        }
+
+        .my-course-content {
+          padding: 23px;
+        }
+
+        .my-course-category {
+          color: #c7ff4d;
+          font-size: 10px;
+          letter-spacing: 2px;
+        }
+
+        .my-course-content h3 {
+          font-size: 27px;
+          margin: 18px 0 10px;
+        }
+
+        .my-course-access {
+          display: inline-block;
+          margin-top: 15px;
+          color: #c7ff4d;
+          font-size: 10px;
+          letter-spacing: 2px;
         }
 
         .catalog {
@@ -420,9 +573,17 @@ export default function Home() {
           .hero h1 { letter-spacing: -3px; }
 
           .catalog { padding: 25px 7% 80px; }
-          .grid { grid-template-columns: 1fr; gap: 18px; }
+
+          .grid,
+          .my-courses-grid {
+            grid-template-columns: 1fr;
+            gap: 18px;
+          }
+
           .card-content { padding: 22px; }
           .soon-section { padding: 24px; }
+          .my-courses-section { padding: 25px 7% 50px; }
+          .my-course-content { padding: 22px; }
         }
       `}</style>
 
@@ -460,6 +621,54 @@ export default function Home() {
           которые открывают новые возможности.
         </p>
       </section>
+
+      {user && (
+        <section className="my-courses-section" id="my-courses">
+          <div className="my-courses-label">YOUR EDUCATION</div>
+          <h2>Мои курсы.</h2>
+
+          {myCoursesStatus ? (
+            <div className="my-courses-empty">
+              {myCoursesStatus}
+            </div>
+          ) : myCourses.length === 0 ? (
+            <div className="my-courses-empty">
+              Здесь будут отображаться приобретённые курсы.
+              <br />
+              После подтверждения оплаты они появятся автоматически.
+            </div>
+          ) : (
+            <div className="my-courses-grid">
+              {myCourses.map((course) => (
+                <Link
+                  className="my-course-card"
+                  key={course.purchase_id || course.id}
+                  href={`/courses/${course.visual}`}
+                >
+                  <div className="my-course-cover">
+                    <img
+                      src={`/courses/${course.visual}.jpg`}
+                      alt={course.title}
+                    />
+                  </div>
+
+                  <div className="my-course-content">
+                    <div className="my-course-category">
+                      {course.subtitle}
+                    </div>
+
+                    <h3>{course.title}</h3>
+
+                    <div className="my-course-access">
+                      ПЕРЕЙТИ К ОБУЧЕНИЮ
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="catalog" id="courses">
         <div className="catalog-label">OUR PROGRAMS / 2026</div>
