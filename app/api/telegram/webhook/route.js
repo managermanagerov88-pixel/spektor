@@ -29,49 +29,20 @@ const menuText =
 
 const menuButtons = {
   inline_keyboard: [
-    [
-      {
-        text: "Открыть магазин",
-        web_app: { url: STORE_URL },
-        style: "success"
-      }
-    ],
-    [
-      {
-        text: "Каталог курсов",
-        callback_data: "catalog"
-      }
-    ],
-    [
-      {
-        text: "Мои заявки",
-        callback_data: "my_orders"
-      }
-    ],
-    [
-      {
-        text: "Информация",
-        callback_data: "info"
-      }
-    ],
-    [
-      {
-        text: "Поддержка",
-        url: SUPPORT_URL
-      }
-    ]
+    [{ text: "Открыть магазин", web_app: { url: STORE_URL }, style: "success" }],
+    [{ text: "Каталог курсов", callback_data: "catalog" }],
+    [{ text: "Мои заявки", callback_data: "my_orders" }],
+    [{ text: "Информация", callback_data: "info" }],
+    [{ text: "Поддержка", url: SUPPORT_URL }]
   ]
 };
 
-// Telegram API
 const telegram = async (method, body) => {
   const response = await fetch(
     `https://api.telegram.org/bot${BOT_TOKEN}/${method}`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body)
     }
   );
@@ -85,15 +56,12 @@ const telegram = async (method, body) => {
   return result;
 };
 
-// Защита HTML
-const escapeHTML = (value = "") => {
-  return String(value)
+const escapeHTML = (value = "") =>
+  String(value)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
-};
 
-// Удаление предыдущего сообщения
 const deletePreviousMessage = async (chatId, messageId) => {
   if (!chatId || !messageId) return;
 
@@ -103,13 +71,7 @@ const deletePreviousMessage = async (chatId, messageId) => {
   });
 };
 
-// Отправка текстового экрана
-const sendScreen = async (
-  chatId,
-  oldMessageId,
-  text,
-  replyMarkup
-) => {
+const sendScreen = async (chatId, oldMessageId, text, replyMarkup) => {
   await deletePreviousMessage(chatId, oldMessageId);
 
   return telegram("sendMessage", {
@@ -120,7 +82,6 @@ const sendScreen = async (
   });
 };
 
-// Главное меню
 const sendMainMenu = async (chatId, oldMessageId = null) => {
   await deletePreviousMessage(chatId, oldMessageId);
 
@@ -133,38 +94,20 @@ const sendMainMenu = async (chatId, oldMessageId = null) => {
   });
 };
 
-// Информация
-const sendInfo = async (chatId, oldMessageId) => {
-  return sendScreen(
+const sendInfo = async (chatId, oldMessageId) =>
+  sendScreen(
     chatId,
     oldMessageId,
     "<b>ИНФОРМАЦИЯ</b>\n\nЗдесь вы можете ознакомиться с документами SPEKTOR",
     {
       inline_keyboard: [
-        [
-          {
-            text: "Политика конфиденциальности",
-            url: PRIVACY_URL
-          }
-        ],
-        [
-          {
-            text: "Пользовательское соглашение",
-            url: TERMS_URL
-          }
-        ],
-        [
-          {
-            text: "Назад в меню",
-            callback_data: "menu"
-          }
-        ]
+        [{ text: "Политика конфиденциальности", url: PRIVACY_URL }],
+        [{ text: "Пользовательское соглашение", url: TERMS_URL }],
+        [{ text: "Назад в меню", callback_data: "menu" }]
       ]
     }
   );
-};
 
-// Изображения курсов
 const getCourseImage = (slug) => {
   const images = {
     chatting: "chatting.jpg",
@@ -173,12 +116,9 @@ const getCourseImage = (slug) => {
     ubt: "ubt.jpg"
   };
 
-  const filename = images[slug] || "chatting.jpg";
-
-  return `https://spektor.onrender.com/courses/${filename}`;
+  return `https://spektor.onrender.com/courses/${images[slug] || "chatting.jpg"}`;
 };
 
-// Получение курса из базы
 const getCourse = async (slug) => {
   const { data, error } = await supabase
     .from("courses")
@@ -194,15 +134,10 @@ const getCourse = async (slug) => {
   return data;
 };
 
-// Проверка доступности курса
 const isCourseComingSoon = (course, slug) => {
-  if (slug === "p2p" || slug === "ubt") {
-    return true;
-  }
+  if (slug === "p2p" || slug === "ubt") return true;
 
-  const status = String(course.status || "")
-    .trim()
-    .toLowerCase();
+  const status = String(course.status || "").trim().toLowerCase();
 
   return (
     course.is_active === false ||
@@ -211,23 +146,21 @@ const isCourseComingSoon = (course, slug) => {
   );
 };
 
-// Получение или создание пользователя
 const getOrCreateUser = async (telegramUser) => {
   if (!telegramUser?.id) {
     throw new Error("Telegram user ID is missing");
   }
 
-  const userData = {
-    telegram_id: telegramUser.id,
-    first_name: telegramUser.first_name || "",
-    username: telegramUser.username || null
-  };
-
   const { data, error } = await supabase
     .from("users")
-    .upsert(userData, {
-      onConflict: "telegram_id"
-    })
+    .upsert(
+      {
+        telegram_id: telegramUser.id,
+        first_name: telegramUser.first_name || "",
+        username: telegramUser.username || null
+      },
+      { onConflict: "telegram_id" }
+    )
     .select("id, telegram_id")
     .single();
 
@@ -239,7 +172,6 @@ const getOrCreateUser = async (telegramUser) => {
   return data;
 };
 
-// Каталог
 const sendCatalog = async (chatId, oldMessageId) => {
   const { data: courses, error } = await supabase
     .from("courses")
@@ -261,16 +193,11 @@ const sendCatalog = async (chatId, oldMessageId) => {
   }
 
   if (!courses || courses.length === 0) {
-    return sendScreen(
-      chatId,
-      oldMessageId,
-      "Каталог пока пуст",
-      {
-        inline_keyboard: [
-          [{ text: "В главное меню", callback_data: "menu" }]
-        ]
-      }
-    );
+    return sendScreen(chatId, oldMessageId, "Каталог пока пуст", {
+      inline_keyboard: [
+        [{ text: "В главное меню", callback_data: "menu" }]
+      ]
+    });
   }
 
   const buttons = courses.map((course) => [
@@ -282,56 +209,40 @@ const sendCatalog = async (chatId, oldMessageId) => {
     }
   ]);
 
-  buttons.push([
-    { text: "В главное меню", callback_data: "menu" }
-  ]);
+  buttons.push([{ text: "В главное меню", callback_data: "menu" }]);
 
   await deletePreviousMessage(chatId, oldMessageId);
 
   return telegram("sendPhoto", {
     chat_id: chatId,
     photo: CATALOG_URL,
-    caption:
-      "<b>КАТАЛОГ SPEKTOR</b>\n\nВыберите интересующее направление:",
+    caption: "<b>КАТАЛОГ SPEKTOR</b>\n\nВыберите интересующее направление:",
     parse_mode: "HTML",
-    reply_markup: {
-      inline_keyboard: buttons
-    }
+    reply_markup: { inline_keyboard: buttons }
   });
 };
 
-// Описание курса Чаттинг
-const getChattingDescription = () => {
-  return (
-    "<b>ЧАТТИНГ 💬</b>\n\n" +
-    "<i>Практический курс для тех, кто хочет освоить профессию чаттера с нуля</i>\n\n" +
-    "Ты узнаешь, как устроена работа на <b>OnlyFans</b>, научишься общаться с мемберами, выстраивать эффективные переписки, работать с платным контентом, проводить рассылки и увеличивать продажи\n\n" +
-    "В курсе разобраны <b>основные инструменты чаттера, рабочие процессы, поиск вакансий и особенности заработка</b>. Обучение подойдёт даже тем, кто раньше не сталкивался с этой сферой\n\n" +
-    "<b>Всё необходимое для старта в профессии чаттера в одном обучении</b>\n\n" +
-    "<b>Стоимость: 35$ ≈ 2875₽</b>"
-  );
-};
+const getChattingDescription = () =>
+  "<b>ЧАТТИНГ 💬</b>\n\n" +
+  "<i>Практический курс для тех, кто хочет освоить профессию чаттера с нуля</i>\n\n" +
+  "Ты узнаешь, как устроена работа на <b>OnlyFans</b>, научишься общаться с мемберами, выстраивать эффективные переписки, работать с платным контентом, проводить рассылки и увеличивать продажи\n\n" +
+  "В курсе разобраны <b>основные инструменты чаттера, рабочие процессы, поиск вакансий и особенности заработка</b>. Обучение подойдёт даже тем, кто раньше не сталкивался с этой сферой\n\n" +
+  "<b>Всё необходимое для старта в профессии чаттера в одном обучении</b>\n\n" +
+  "<b>Стоимость: 35$ ≈ 2875₽</b>";
 
-// Страница курса
 const sendCourse = async (chatId, oldMessageId, slug) => {
   const course = await getCourse(slug);
 
   if (!course) {
-    return sendScreen(
-      chatId,
-      oldMessageId,
-      "Не удалось найти этот курс",
-      {
-        inline_keyboard: [
-          [{ text: "Назад к курсам", callback_data: "catalog" }],
-          [{ text: "В главное меню", callback_data: "menu" }]
-        ]
-      }
-    );
+    return sendScreen(chatId, oldMessageId, "Не удалось найти этот курс", {
+      inline_keyboard: [
+        [{ text: "Назад к курсам", callback_data: "catalog" }],
+        [{ text: "В главное меню", callback_data: "menu" }]
+      ]
+    });
   }
 
   const comingSoon = isCourseComingSoon(course, slug);
-
   let caption;
 
   if (slug === "chatting") {
@@ -340,7 +251,6 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
     const title = escapeHTML(course.title || course.name || slug);
     const subtitle = escapeHTML(course.subtitle || "");
     const description = escapeHTML(course.description || "");
-
     const price = course.price
       ? `\n\n<b>Стоимость:</b> ${escapeHTML(course.price)}`
       : "";
@@ -354,46 +264,14 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
 
   const courseButtons = comingSoon
     ? [
-        [
-          {
-            text: "Курс в разработке",
-            callback_data: "course_status",
-            style: "success"
-          }
-        ],
-        [
-          {
-            text: "Назад к курсам",
-            callback_data: "catalog"
-          }
-        ],
-        [
-          {
-            text: "В главное меню",
-            callback_data: "menu"
-          }
-        ]
+        [{ text: "Курс в разработке", callback_data: "course_status", style: "success" }],
+        [{ text: "Назад к курсам", callback_data: "catalog" }],
+        [{ text: "В главное меню", callback_data: "menu" }]
       ]
     : [
-        [
-          {
-            text: "Купить курс",
-            callback_data: `buy:${slug}`,
-            style: "success"
-          }
-        ],
-        [
-          {
-            text: "Назад к курсам",
-            callback_data: "catalog"
-          }
-        ],
-        [
-          {
-            text: "В главное меню",
-            callback_data: "menu"
-          }
-        ]
+        [{ text: "Купить курс", callback_data: `buy:${slug}`, style: "success" }],
+        [{ text: "Назад к курсам", callback_data: "catalog" }],
+        [{ text: "В главное меню", callback_data: "menu" }]
       ];
 
   await deletePreviousMessage(chatId, oldMessageId);
@@ -403,9 +281,7 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
     photo: getCourseImage(slug),
     caption,
     parse_mode: "HTML",
-    reply_markup: {
-      inline_keyboard: courseButtons
-    }
+    reply_markup: { inline_keyboard: courseButtons }
   });
 };
 
@@ -413,9 +289,7 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
 const createPurchase = async (telegramUser, slug) => {
   const course = await getCourse(slug);
 
-  if (!course) {
-    throw new Error("Курс не найден");
-  }
+  if (!course) throw new Error("Курс не найден");
 
   if (isCourseComingSoon(course, slug)) {
     throw new Error("Этот курс пока недоступен");
@@ -423,13 +297,15 @@ const createPurchase = async (telegramUser, slug) => {
 
   const user = await getOrCreateUser(telegramUser);
 
-  // Проверяем существующую заявку или покупку
+  // Проверяем существующие заявки. Берём только одну последнюю запись.
   const { data: existing, error: existingError } = await supabase
     .from("purchases")
     .select("id, status")
     .eq("user_id", user.id)
     .eq("course_id", course.id)
     .in("status", ["pending", "paid"])
+    .order("created_at", { ascending: false })
+    .limit(1)
     .maybeSingle();
 
   if (existingError) {
@@ -444,7 +320,6 @@ const createPurchase = async (telegramUser, slug) => {
     };
   }
 
-  // Создаём новую заявку
   const { data: purchase, error: purchaseError } = await supabase
     .from("purchases")
     .insert({
@@ -504,10 +379,7 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
     return sendScreen(
       chatId,
       oldMessageId,
-      "<b>ЗАЯВКА СОЗДАНА</b>\n\n" +
-        "Вы успешно оформили заявку на курс.\n\n" +
-        "Сейчас она имеет статус <b>ОЖИДАЕТ ОПЛАТЫ</b>.\n\n" +
-        "После подтверждения оплаты курс появится в разделе «Мои курсы» в магазине SPEKTOR.",
+      "<b>ЗАЯВКА СОЗДАНА</b>\n\nВы успешно оформили заявку на курс.\n\nСейчас она имеет статус <b>ОЖИДАЕТ ОПЛАТЫ</b>.\n\nПосле подтверждения оплаты курс появится в разделе «Мои курсы» в магазине SPEKTOR.",
       {
         inline_keyboard: [
           [{ text: "Мои заявки", callback_data: "my_orders" }],
@@ -533,19 +405,13 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
 };
 
 // Мои заявки и оплаченные курсы
-const sendMyOrders = async (
-  chatId,
-  oldMessageId,
-  telegramUser
-) => {
+const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
   try {
     const user = await getOrCreateUser(telegramUser);
 
     const { data: purchases, error } = await supabase
       .from("purchases")
-      .select(
-        "id, amount, status, courses!purchases_course_id_fkey(title, slug)"
-      )
+      .select("id, amount, status, courses!purchases_course_id_fkey(title, slug)")
       .eq("user_id", user.id)
       .order("created_at", { ascending: false });
 
@@ -578,11 +444,8 @@ const sendMyOrders = async (
     let text = "<b>МОИ ЗАЯВКИ</b>\n\n";
 
     for (const purchase of purchases) {
-      const courseTitle =
-        purchase.courses?.title || "Курс";
-
-      const status =
-        statusLabels[purchase.status] || purchase.status;
+      const courseTitle = purchase.courses?.title || "Курс";
+      const status = statusLabels[purchase.status] || purchase.status;
 
       text +=
         `<b>${escapeHTML(courseTitle)}</b>\n` +
@@ -599,7 +462,6 @@ const sendMyOrders = async (
       "<i>Оплаченные курсы также отображаются в разделе «Мои курсы» внутри магазина SPEKTOR.</i>";
 
     const buttons = [];
-
     const paidPurchases = purchases.filter(
       (purchase) => purchase.status === "paid"
     );
@@ -617,22 +479,12 @@ const sendMyOrders = async (
       }
     }
 
-    buttons.push([
-      { text: "Каталог курсов", callback_data: "catalog" }
-    ]);
+    buttons.push([{ text: "Каталог курсов", callback_data: "catalog" }]);
+    buttons.push([{ text: "В главное меню", callback_data: "menu" }]);
 
-    buttons.push([
-      { text: "В главное меню", callback_data: "menu" }
-    ]);
-
-    return sendScreen(
-      chatId,
-      oldMessageId,
-      text,
-      {
-        inline_keyboard: buttons
-      }
-    );
+    return sendScreen(chatId, oldMessageId, text, {
+      inline_keyboard: buttons
+    });
   } catch (error) {
     console.error("My orders handler error:", error);
 
@@ -672,15 +524,11 @@ export async function POST(request) {
     );
 
     if (receivedSecret !== WEBHOOK_SECRET) {
-      return Response.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const update = await request.json();
 
-    // Обычные сообщения
     if (update.message) {
       const message = update.message;
       const chatId = message.chat.id;
@@ -697,7 +545,6 @@ export async function POST(request) {
       return Response.json({ ok: true });
     }
 
-    // Нажатия на кнопки
     if (update.callback_query) {
       const callback = update.callback_query;
       const chatId = callback.message?.chat?.id;
@@ -713,34 +560,18 @@ export async function POST(request) {
         return Response.json({ ok: true });
       }
 
-      // Главное меню
       if (data === "menu") {
         await sendMainMenu(chatId, oldMessageId);
-      }
-
-      // Информация
-      else if (data === "info") {
+      } else if (data === "info") {
         await sendInfo(chatId, oldMessageId);
-      }
-
-      // Каталог
-      else if (data === "catalog") {
+      } else if (data === "catalog") {
         await sendCatalog(chatId, oldMessageId);
-      }
-
-      // Страница курса
-      else if (data.startsWith("course:")) {
+      } else if (data.startsWith("course:")) {
         const slug = data.replace("course:", "");
         await sendCourse(chatId, oldMessageId, slug);
-      }
-
-      // Курс в разработке
-      else if (data === "course_status") {
+      } else if (data === "course_status") {
         // Информационная кнопка
-      }
-
-      // Покупка
-      else if (data.startsWith("buy:")) {
+      } else if (data.startsWith("buy:")) {
         const slug = data.replace("buy:", "");
 
         await handleBuy(
@@ -749,10 +580,7 @@ export async function POST(request) {
           telegramUser,
           slug
         );
-      }
-
-      // Мои заявки
-      else if (data === "my_orders") {
+      } else if (data === "my_orders") {
         await sendMyOrders(
           chatId,
           oldMessageId,
