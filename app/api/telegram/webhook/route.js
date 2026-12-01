@@ -40,6 +40,27 @@ export async function POST(request) {
       return result;
     };
 
+    // Удаление предыдущего сообщения бота
+    const deletePreviousMessage = async (chatId, messageId) => {
+      if (!chatId || !messageId) return;
+
+      await telegram("deleteMessage", {
+        chat_id: chatId,
+        message_id: messageId
+      });
+    };
+
+    // Отправка нового текстового экрана
+    const sendScreen = async (chatId, oldMessageId, text, replyMarkup) => {
+      await deletePreviousMessage(chatId, oldMessageId);
+
+      return telegram("sendMessage", {
+        chat_id: chatId,
+        text,
+        reply_markup: replyMarkup
+      });
+    };
+
     // Приветственное описание SPEKTOR
     const menuText =
       "SPEKTOR — store полезных знаний в разных нишах 🧠\n\n" +
@@ -66,6 +87,7 @@ export async function POST(request) {
     if (update.callback_query) {
       const callback = update.callback_query;
       const chatId = callback.message?.chat?.id;
+      const oldMessageId = callback.message?.message_id;
       const action = callback.data;
 
       await telegram("answerCallbackQuery", {
@@ -78,12 +100,7 @@ export async function POST(request) {
 
       // Главное меню
       if (action === "menu") {
-        await telegram("sendMessage", {
-          chat_id: chatId,
-          text: menuText,
-          reply_markup: menuButtons
-        });
-
+        await sendScreen(chatId, oldMessageId, menuText, menuButtons);
         return Response.json({ ok: true });
       }
 
@@ -98,21 +115,23 @@ export async function POST(request) {
         if (error) {
           console.error("Courses error:", error);
 
-          await telegram("sendMessage", {
-            chat_id: chatId,
-            text: "Не удалось загрузить каталог. Попробуйте позже.",
-            reply_markup: mainMenuButton
-          });
+          await sendScreen(
+            chatId,
+            oldMessageId,
+            "Не удалось загрузить каталог. Попробуйте позже.",
+            mainMenuButton
+          );
 
           return Response.json({ ok: true });
         }
 
         if (!courses || courses.length === 0) {
-          await telegram("sendMessage", {
-            chat_id: chatId,
-            text: "Сейчас нет доступных курсов.",
-            reply_markup: mainMenuButton
-          });
+          await sendScreen(
+            chatId,
+            oldMessageId,
+            "Сейчас нет доступных курсов.",
+            mainMenuButton
+          );
 
           return Response.json({ ok: true });
         }
@@ -128,11 +147,12 @@ export async function POST(request) {
           { text: "В главное меню", callback_data: "menu" }
         ]);
 
-        await telegram("sendMessage", {
-          chat_id: chatId,
-          text: "КАТАЛОГ SPEKTOR\n\nВыберите интересующий вас курс:",
-          reply_markup: { inline_keyboard: keyboard }
-        });
+        await sendScreen(
+          chatId,
+          oldMessageId,
+          "КАТАЛОГ SPEKTOR\n\nВыберите интересующий вас курс:",
+          { inline_keyboard: keyboard }
+        );
 
         return Response.json({ ok: true });
       }
@@ -149,11 +169,12 @@ export async function POST(request) {
           .maybeSingle();
 
         if (error || !course) {
-          await telegram("sendMessage", {
-            chat_id: chatId,
-            text: "Не удалось найти этот курс.",
-            reply_markup: mainMenuButton
-          });
+          await sendScreen(
+            chatId,
+            oldMessageId,
+            "Не удалось найти этот курс.",
+            mainMenuButton
+          );
 
           return Response.json({ ok: true });
         }
@@ -189,6 +210,8 @@ export async function POST(request) {
         const caption =
           `${course.title}\n\n${description}\n\nСтоимость: ${price}`;
 
+        await deletePreviousMessage(chatId, oldMessageId);
+
         await telegram("sendPhoto", {
           chat_id: chatId,
           photo: `https://spektor.onrender.com/courses/${image}`,
@@ -207,21 +230,24 @@ export async function POST(request) {
 
       // Временная обработка кнопки покупки
       if (action?.startsWith("buy:")) {
-        await telegram("sendMessage", {
-          chat_id: chatId,
-          text: "Оформление заявки на курс скоро будет доступно. Мы уже готовим этот раздел.",
-          reply_markup: mainMenuButton
-        });
+        await sendScreen(
+          chatId,
+          oldMessageId,
+          "Оформление заявки на курс скоро будет доступно. Мы уже готовим этот раздел.",
+          mainMenuButton
+        );
 
         return Response.json({ ok: true });
       }
 
+      // Мои заявки
       if (action === "my_orders") {
-        await telegram("sendMessage", {
-          chat_id: chatId,
-          text: "Раздел «Мои заявки» находится в разработке.",
-          reply_markup: mainMenuButton
-        });
+        await sendScreen(
+          chatId,
+          oldMessageId,
+          "Раздел «Мои заявки» находится в разработке.",
+          mainMenuButton
+        );
 
         return Response.json({ ok: true });
       }
