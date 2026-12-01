@@ -7,17 +7,10 @@ export async function POST(request) {
     const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
 
     if (!botToken || !secret) {
-      return Response.json(
-        { error: "Server configuration error" },
-        { status: 500 }
-      );
+      return Response.json({ error: "Server configuration error" }, { status: 500 });
     }
 
-    const webhookSecret = request.headers.get(
-      "x-telegram-bot-api-secret-token"
-    );
-
-    if (webhookSecret !== secret) {
+    if (request.headers.get("x-telegram-bot-api-secret-token") !== secret) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -28,7 +21,7 @@ export async function POST(request) {
       process.env.SUPABASE_SECRET_KEY
     );
 
-    const telegramRequest = async (method, body) => {
+    const telegram = async (method, body) => {
       const response = await fetch(
         `https://api.telegram.org/bot${botToken}/${method}`,
         {
@@ -52,38 +45,37 @@ export async function POST(request) {
 
     const menuButtons = {
       inline_keyboard: [
-        [
-          {
-            text: "Открыть магазин",
-            web_app: { url: "https://spektor.onrender.com" }
-          }
-        ],
+        [{ text: "Открыть магазин", web_app: { url: "https://spektor.onrender.com" } }],
         [{ text: "Каталог курсов", callback_data: "catalog" }],
         [{ text: "Мои заявки", callback_data: "my_orders" }],
         [{ text: "Поддержка", url: "https://t.me/spektor_mng" }]
       ]
     };
 
-    // Обработка нажатий на кнопки
+    const mainMenuButton = {
+      inline_keyboard: [
+        [{ text: "В главное меню", callback_data: "menu" }]
+      ]
+    };
+
+    // Нажатия на кнопки
     if (update.callback_query) {
       const callback = update.callback_query;
       const chatId = callback.message?.chat?.id;
-      const messageId = callback.message?.message_id;
       const action = callback.data;
 
-      await telegramRequest("answerCallbackQuery", {
+      await telegram("answerCallbackQuery", {
         callback_query_id: callback.id
       });
 
-      if (!chatId || !messageId) {
+      if (!chatId) {
         return Response.json({ ok: true });
       }
 
-      // Возврат в главное меню
+      // Главное меню
       if (action === "menu") {
-        await telegramRequest("editMessageText", {
+        await telegram("sendMessage", {
           chat_id: chatId,
-          message_id: messageId,
           text: menuText,
           reply_markup: menuButtons
         });
@@ -91,7 +83,7 @@ export async function POST(request) {
         return Response.json({ ok: true });
       }
 
-      // Каталог курсов
+      // Список курсов
       if (action === "catalog") {
         const { data: courses, error } = await supabase
           .from("courses")
@@ -100,59 +92,107 @@ export async function POST(request) {
           .order("id", { ascending: true });
 
         if (error) {
-          console.error("Courses database error:", error);
+          console.error("Courses error:", error);
 
-          await telegramRequest("editMessageText", {
+          await telegram("sendMessage", {
             chat_id: chatId,
-            message_id: messageId,
             text: "Не удалось загрузить каталог. Попробуйте позже.",
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: "В главное меню", callback_data: "menu" }]
-              ]
-            }
+            reply_markup: mainMenuButton
           });
 
           return Response.json({ ok: true });
         }
 
         if (!courses || courses.length === 0) {
-          await telegramRequest("editMessageText", {
+          await telegram("sendMessage", {
             chat_id: chatId,
-            message_id: messageId,
-            text: "Сейчас нет доступных курсов.\n\nЗагляните позже!",
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: "В главное меню", callback_data: "menu" }]
-              ]
-            }
+            text: "Сейчас нет доступных курсов.",
+            reply_markup: mainMenuButton
           });
 
           return Response.json({ ok: true });
         }
 
-        const courseList = courses.map((course, index) => {
-          const price =
-            course.price !== null && course.price !== undefined
-              ? `${new Intl.NumberFormat("ru-RU").format(Number(course.price))} ₽`
-              : "Цена уточняется";
+        const keyboard = courses.map((course) => [
+          {
+            text: course.title,
+            callback_data: `course:${course.slug}`
+          }
+        ]);
 
-          const description = course.description
-            ? String(course.description).slice(0, 400)
-            : "Описание скоро появится.";
+        keyboard.push([
+          { text: "В главное меню", callback_data: "menu" }
+        ]);
 
-          return `${index + 1}. ${course.title}\n${description}\nЦена: ${price}`;
+        await telegram("sendMessage", {
+          chat_id: chatId,
+          text: "КАТАЛОГ SPEKTOR\n\nВыберите интересующий вас курс:",
+          reply_markup: { inline_keyboard: keyboard }
         });
 
-        const catalogText =
-          "КАТАЛОГ КУРСОВ\n\n" + courseList.join("\n\n");
+        return Response.json({ ok: true });
+      }
 
-        await telegramRequest("editMessageText", {
+      // Карточка выбранного курса
+      if (action?.startsWith("course:")) {
+        const slug = action.slice("course:".length);
+
+        const { data: course, error } = await supabase
+          .from("courses")
+          .select("slug, title, description, price")
+          .eq("slug", slug)
+          .eq("is_active", true)
+          .maybeSingle();
+
+        if (error || !course) {
+          await telegram("sendMessage", {
+            chat_id: chatId,
+            text: "Не удалось найти этот курс.",
+            reply_markup: mainMenuButton
+          });
+
+          return Response.json({ ok: true });
+        }
+
+        const courseName = `${course.slug} ${course.title}`.toLowerCase();
+
+        let image = "chatting.jpg";
+
+        if (
+          courseName.includes("goods") ||
+          courseName.includes("tovarka") ||
+          courseName.includes("товар")
+        ) {
+          image = "goods.jpg";
+        } else if (courseName.includes("p2p")) {
+          image = "p2p.jpg";
+        } else if (
+          courseName.includes("ubt") ||
+          courseName.includes("убт")
+        ) {
+          image = "ubt.jpg";
+        }
+
+        const price =
+          course.price !== null && course.price !== undefined
+            ? `${new Intl.NumberFormat("ru-RU").format(Number(course.price))} ₽`
+            : "Уточняется";
+
+        const description = course.description
+          ? String(course.description).slice(0, 750)
+          : "Описание скоро появится.";
+
+        const caption =
+          `${course.title}\n\n${description}\n\nСтоимость: ${price}`;
+
+        await telegram("sendPhoto", {
           chat_id: chatId,
-          message_id: messageId,
-          text: catalogText,
+          photo: `https://spektor.onrender.com/courses/${image}`,
+          caption,
           reply_markup: {
             inline_keyboard: [
+              [{ text: "Купить курс", callback_data: `buy:${course.slug}` }],
+              [{ text: "Назад к курсам", callback_data: "catalog" }],
               [{ text: "В главное меню", callback_data: "menu" }]
             ]
           }
@@ -161,10 +201,22 @@ export async function POST(request) {
         return Response.json({ ok: true });
       }
 
-      if (action === "my_orders") {
-        await telegramRequest("sendMessage", {
+      // Временная обработка кнопки покупки
+      if (action?.startsWith("buy:")) {
+        await telegram("sendMessage", {
           chat_id: chatId,
-          text: "Раздел «Мои заявки» пока находится в разработке."
+          text: "Оформление заявки на курс скоро будет доступно. Мы уже готовим этот раздел.",
+          reply_markup: mainMenuButton
+        });
+
+        return Response.json({ ok: true });
+      }
+
+      if (action === "my_orders") {
+        await telegram("sendMessage", {
+          chat_id: chatId,
+          text: "Раздел «Мои заявки» находится в разработке.",
+          reply_markup: mainMenuButton
         });
 
         return Response.json({ ok: true });
@@ -173,25 +225,25 @@ export async function POST(request) {
       return Response.json({ ok: true });
     }
 
-    // Обработка обычных сообщений
+    // Обычные сообщения
     const message = update.message;
 
     if (!message?.chat?.id || !message?.text) {
       return Response.json({ ok: true });
     }
 
-    const chatId = message.chat.id;
-    const text = message.text.trim();
-
-    if (text === "/start" || text === "Меню") {
-      await telegramRequest("sendMessage", {
-        chat_id: chatId,
+    if (
+      message.text.trim() === "/start" ||
+      message.text.trim() === "Меню"
+    ) {
+      await telegram("sendMessage", {
+        chat_id: message.chat.id,
         text: menuText,
         reply_markup: menuButtons
       });
     } else {
-      await telegramRequest("sendMessage", {
-        chat_id: chatId,
+      await telegram("sendMessage", {
+        chat_id: message.chat.id,
         text: "Используйте меню SPEKTOR командой /start."
       });
     }
