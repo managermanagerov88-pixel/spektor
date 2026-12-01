@@ -12,6 +12,9 @@ const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET;
 const LOGO_URL =
   "https://spektor.onrender.com/courses/58436AA0-2DCE-4060-A6F0-9A6E1CC46E8A.png";
 
+const CATALOG_URL =
+  "https://spektor.onrender.com/courses/catalog.jpg";
+
 const STORE_URL = "https://spektor.onrender.com";
 const SUPPORT_URL = "https://t.me/spektor_mng";
 const PRIVACY_URL = "https://spektor.onrender.com/privacy";
@@ -189,7 +192,6 @@ const getCourse = async (slug) => {
 
 // Определение курсов, которые ещё разрабатываются
 const isCourseComingSoon = (course, slug) => {
-  // P2P и УБТ всегда находятся в разработке
   if (slug === "p2p" || slug === "ubt") {
     return true;
   }
@@ -204,7 +206,7 @@ const isCourseComingSoon = (course, slug) => {
   );
 };
 
-// Отправка каталога
+// Отправка каталога с изображением
 const sendCatalog = async (chatId, oldMessageId) => {
   const { data: courses, error } = await supabase
     .from("courses")
@@ -251,14 +253,17 @@ const sendCatalog = async (chatId, oldMessageId) => {
     { text: "В главное меню", callback_data: "menu" }
   ]);
 
-  return sendScreen(
-    chatId,
-    oldMessageId,
-    "<b>КАТАЛОГ SPEKTOR</b>\n\nВыберите интересующее направление:",
-    {
+  await deletePreviousMessage(chatId, oldMessageId);
+
+  return telegram("sendPhoto", {
+    chat_id: chatId,
+    photo: CATALOG_URL,
+    caption: "<b>КАТАЛОГ SPEKTOR</b>\n\nВыберите интересующее направление:",
+    parse_mode: "HTML",
+    reply_markup: {
       inline_keyboard: buttons
     }
-  );
+  });
 };
 
 // Описание курса «Чаттинг»
