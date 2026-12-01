@@ -27,7 +27,8 @@ const menuButtons = {
     [
       {
         text: "Открыть магазин",
-        web_app: { url: STORE_URL }
+        web_app: { url: STORE_URL },
+        style: "primary"
       }
     ],
     [
