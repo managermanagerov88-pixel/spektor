@@ -14,6 +14,8 @@ const LOGO_URL =
 
 const STORE_URL = "https://spektor.onrender.com";
 const SUPPORT_URL = "https://t.me/spektor_mng";
+const PRIVACY_URL = "https://spektor.onrender.com/privacy";
+const TERMS_URL = "https://spektor.onrender.com/terms";
 
 const menuText =
   "<b>SPEKTOR — store полезных знаний в разных нишах 🧠</b>\n\n" +
@@ -41,6 +43,12 @@ const menuButtons = {
       {
         text: "Мои заявки",
         callback_data: "my_orders"
+      }
+    ],
+    [
+      {
+        text: "Информация",
+        callback_data: "info"
       }
     ],
     [
@@ -118,6 +126,37 @@ const sendMainMenu = async (chatId, oldMessageId = null) => {
   });
 };
 
+// Раздел «Информация»
+const sendInfo = async (chatId, oldMessageId) => {
+  return sendScreen(
+    chatId,
+    oldMessageId,
+    "<b>ИНФОРМАЦИЯ</b>\n\nЗдесь вы можете ознакомиться с документами SPEKTOR",
+    {
+      inline_keyboard: [
+        [
+          {
+            text: "Политика конфиденциальности",
+            url: PRIVACY_URL
+          }
+        ],
+        [
+          {
+            text: "Пользовательское соглашение",
+            url: TERMS_URL
+          }
+        ],
+        [
+          {
+            text: "Назад в меню",
+            callback_data: "menu"
+          }
+        ]
+      ]
+    }
+  );
+};
+
 // Изображения курсов
 const getCourseImage = (slug) => {
   const images = {
@@ -146,6 +185,18 @@ const getCourse = async (slug) => {
   }
 
   return data;
+};
+
+// Проверка статуса курса
+const isCourseComingSoon = (course) => {
+  const status = String(course.status || "")
+    .trim()
+    .toLowerCase();
+
+  return (
+    status.includes("скоро") ||
+    status.includes("разработ")
+  );
 };
 
 // Отправка каталога
@@ -205,6 +256,18 @@ const sendCatalog = async (chatId, oldMessageId) => {
   );
 };
 
+// Описание курса «Чаттинг»
+const getChattingDescription = () => {
+  return (
+    "<b>ЧАТТИНГ 💬</b>\n\n" +
+    "<i>Практический курс для тех, кто хочет освоить профессию чаттера с нуля</i>\n\n" +
+    "Ты узнаешь, как устроена работа на <b>OnlyFans</b>, научишься общаться с мемберами, выстраивать эффективные переписки, работать с платным контентом, проводить рассылки и увеличивать продажи\n\n" +
+    "В курсе разобраны <b>основные инструменты чаттера, рабочие процессы, поиск вакансий и особенности заработка</b>. Обучение подойдёт даже тем, кто раньше не сталкивался с этой сферой\n\n" +
+    "<b>Всё необходимое для старта в профессии чаттера в одном обучении</b>\n\n" +
+    "<b>Стоимость: 35$ ≈ 2875₽</b>"
+  );
+};
+
 // Отправка страницы курса
 const sendCourse = async (chatId, oldMessageId, slug) => {
   const course = await getCourse(slug);
@@ -223,32 +286,35 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
     );
   }
 
-  const title = escapeHTML(course.title || course.name || slug);
-  const subtitle = escapeHTML(course.subtitle || "");
-  const description = escapeHTML(course.description || "");
-  const price = course.price
-    ? `\n\n<b>Стоимость:</b> ${escapeHTML(course.price)}`
-    : "";
+  const comingSoon = isCourseComingSoon(course);
 
-  const caption =
-    `<b>${title}</b>\n` +
-    (subtitle ? `${subtitle}\n\n` : "\n") +
-    description +
-    price;
+  let caption;
 
-  await deletePreviousMessage(chatId, oldMessageId);
+  if (slug === "chatting") {
+    caption = getChattingDescription();
+  } else {
+    const title = escapeHTML(course.title || course.name || slug);
+    const subtitle = escapeHTML(course.subtitle || "");
+    const description = escapeHTML(course.description || "");
 
-  return telegram("sendPhoto", {
-    chat_id: chatId,
-    photo: getCourseImage(slug),
-    caption,
-    parse_mode: "HTML",
-    reply_markup: {
-      inline_keyboard: [
+    const price = course.price
+      ? `\n\n<b>Стоимость:</b> ${escapeHTML(course.price)}`
+      : "";
+
+    caption =
+      `<b>${title}</b>\n` +
+      (subtitle ? `${subtitle}\n\n` : "\n") +
+      description +
+      price;
+  }
+
+  const courseButtons = comingSoon
+    ? [
         [
           {
-            text: "Купить курс",
-            callback_data: `buy:${slug}`
+            text: "Курс в разработке",
+            callback_data: "course_status",
+            style: "success"
           }
         ],
         [
@@ -264,6 +330,37 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
           }
         ]
       ]
+    : [
+        [
+          {
+            text: "Купить курс",
+            callback_data: `buy:${slug}`,
+            style: "success"
+          }
+        ],
+        [
+          {
+            text: "Назад к курсам",
+            callback_data: "catalog"
+          }
+        ],
+        [
+          {
+            text: "В главное меню",
+            callback_data: "menu"
+          }
+        ]
+      ];
+
+  await deletePreviousMessage(chatId, oldMessageId);
+
+  return telegram("sendPhoto", {
+    chat_id: chatId,
+    photo: getCourseImage(slug),
+    caption,
+    parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: courseButtons
     }
   });
 };
@@ -329,6 +426,11 @@ export async function POST(request) {
         await sendMainMenu(chatId, oldMessageId);
       }
 
+      // Информация
+      else if (data === "info") {
+        await sendInfo(chatId, oldMessageId);
+      }
+
       // Каталог курсов
       else if (data === "catalog") {
         await sendCatalog(chatId, oldMessageId);
@@ -340,6 +442,11 @@ export async function POST(request) {
         await sendCourse(chatId, oldMessageId, slug);
       }
 
+      // Курс пока в разработке
+      else if (data === "course_status") {
+        // Кнопка служит информационной отметкой
+      }
+
       // Покупка курса
       else if (data.startsWith("buy:")) {
         const slug = data.replace("buy:", "");
@@ -347,7 +454,7 @@ export async function POST(request) {
         await sendScreen(
           chatId,
           oldMessageId,
-          "Оформление заявки на курс скоро будет доступно.\n\nСледите за обновлениями SPEKTOR",
+          "Оформление заявки на курс скоро будет доступно\n\nСледите за обновлениями SPEKTOR",
           {
             inline_keyboard: [
               [
