@@ -187,8 +187,13 @@ const getCourse = async (slug) => {
   return data;
 };
 
-// Проверка статуса курса
-const isCourseComingSoon = (course) => {
+// Определение курсов, которые ещё разрабатываются
+const isCourseComingSoon = (course, slug) => {
+  // P2P и УБТ всегда находятся в разработке
+  if (slug === "p2p" || slug === "ubt") {
+    return true;
+  }
+
   const status = String(course.status || "")
     .trim()
     .toLowerCase();
@@ -286,7 +291,7 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
     );
   }
 
-  const comingSoon = isCourseComingSoon(course);
+  const comingSoon = isCourseComingSoon(course, slug);
 
   let caption;
 
@@ -444,7 +449,7 @@ export async function POST(request) {
 
       // Курс пока в разработке
       else if (data === "course_status") {
-        // Кнопка служит информационной отметкой
+        // Информационная кнопка, никаких действий не выполняет
       }
 
       // Покупка курса
