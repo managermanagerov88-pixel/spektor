@@ -12,11 +12,18 @@ const courseSettings = {
 };
 
 const statusLabels = {
-  pending: "ОЖИДАЕТ ОПЛАТЫ",
-  cancelled: "ОТМЕНЕНА",
-  paid: "ОПЛАЧЕНА",
-  refunded: "ВОЗВРАТ"
+  pending: "ОЖИДАЕТ ОПЛАТЫ"
 };
+
+function formatRubles(value) {
+  const amount = Number(value);
+
+  if (!Number.isFinite(amount)) return `${value} ₽`;
+
+  return `${new Intl.NumberFormat("ru-RU", {
+    maximumFractionDigits: 2
+  }).format(amount)} ₽`;
+}
 
 export default function Home() {
   const [logoOpacity, setLogoOpacity] = useState(0.9);
@@ -43,7 +50,6 @@ export default function Home() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  // Загрузка общего каталога
   useEffect(() => {
     let cancelled = false;
 
@@ -94,7 +100,6 @@ export default function Home() {
     };
   }, []);
 
-  // Авторизация через Telegram
   useEffect(() => {
     let timer = null;
     let attempts = 0;
@@ -157,7 +162,6 @@ export default function Home() {
     };
   }, []);
 
-  // Загрузка курсов и истории заявок
   const loadMyPurchases = useCallback(async () => {
     const initData = window.Telegram?.WebApp?.initData;
 
@@ -188,7 +192,10 @@ export default function Home() {
       }));
 
     const loadedPurchases = (data.purchases || [])
-      .filter((purchase) => purchase.course)
+      .filter(
+        (purchase) =>
+          purchase.course && purchase.status === "pending"
+      )
       .map((purchase) => ({
         ...purchase,
         subtitle: courseSettings[purchase.course.slug]?.subtitle || "",
@@ -206,7 +213,7 @@ export default function Home() {
 
     const load = async () => {
       setMyCoursesStatus("ЗАГРУЗКА ПОКУПОК...");
-      setPurchasesStatus("ЗАГРУЗКА ЗАЯВОК...");
+      setPurchasesStatus("ЗАГРУЗКА КОРЗИНЫ...");
 
       try {
         await loadMyPurchases();
@@ -220,7 +227,7 @@ export default function Home() {
 
         if (!cancelled) {
           setMyCoursesStatus("НЕ УДАЛОСЬ ЗАГРУЗИТЬ ПОКУПКИ");
-          setPurchasesStatus("НЕ УДАЛОСЬ ЗАГРУЗИТЬ ЗАЯВКИ");
+          setPurchasesStatus("НЕ УДАЛОСЬ ЗАГРУЗИТЬ КОРЗИНУ");
         }
       }
     };
@@ -232,7 +239,6 @@ export default function Home() {
     };
   }, [user, loadMyPurchases]);
 
-  // Отмена ожидающей заявки
   const cancelPurchase = async (purchaseId) => {
     if (cancellingId) return;
 
@@ -260,14 +266,14 @@ export default function Home() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.error || "НЕ УДАЛОСЬ ОТМЕНИТЬ ЗАЯВКУ");
+        throw new Error(data.error || "НЕ УДАЛОСЬ УДАЛИТЬ ПОКУПКУ");
       }
 
       await loadMyPurchases();
-      setCancelMessage("ЗАЯВКА УСПЕШНО ОТМЕНЕНА");
+      setCancelMessage("ПОКУПКА УДАЛЕНА ИЗ КОРЗИНЫ");
     } catch (error) {
       console.error("Purchase cancellation error:", error);
-      setCancelMessage(error.message || "ОШИБКА ОТМЕНЫ ЗАЯВКИ");
+      setCancelMessage(error.message || "ОШИБКА УДАЛЕНИЯ");
     } finally {
       setCancellingId(null);
     }
@@ -496,11 +502,6 @@ export default function Home() {
           letter-spacing: 1.5px;
         }
 
-        .purchase-status.cancelled,
-        .purchase-status.refunded {
-          color: #777;
-        }
-
         .purchase-amount {
           color: #999;
           font-size: 12px;
@@ -693,6 +694,7 @@ export default function Home() {
 
           .card-content { padding: 22px; }
           .soon-section { padding: 24px; }
+
           .my-courses-section,
           .my-purchases-section {
             padding: 25px 7% 45px;
@@ -793,8 +795,8 @@ export default function Home() {
           </section>
 
           <section className="my-purchases-section" id="my-purchases">
-            <div className="my-purchases-label">PURCHASE HISTORY</div>
-            <h2>Мои заявки.</h2>
+            <div className="my-purchases-label">YOUR CART</div>
+            <h2>Корзина.</h2>
 
             {purchasesStatus ? (
               <div className="purchases-empty">
@@ -802,7 +804,7 @@ export default function Home() {
               </div>
             ) : myPurchases.length === 0 ? (
               <div className="purchases-empty">
-                Здесь будет отображаться история твоих заявок.
+                Здесь будут отображаться добавленные в корзину курсы.
               </div>
             ) : (
               <div className="purchase-list">
@@ -813,20 +815,13 @@ export default function Home() {
                         {purchase.course.title}
                       </div>
 
-                      <div
-                        className={`purchase-status ${
-                          purchase.status === "cancelled" ||
-                          purchase.status === "refunded"
-                            ? "cancelled"
-                            : ""
-                        }`}
-                      >
+                      <div className="purchase-status">
                         {statusLabels[purchase.status] ||
                           purchase.status.toUpperCase()}
                       </div>
 
                       <div className="purchase-amount">
-                        {purchase.amount} 
+                        {formatRubles(purchase.amount)}
                       </div>
                     </div>
 
@@ -837,8 +832,8 @@ export default function Home() {
                         disabled={cancellingId !== null}
                       >
                         {cancellingId === purchase.id
-                          ? "ОТМЕНА..."
-                          : "ОТМЕНИТЬ ЗАЯВКУ"}
+                          ? "УДАЛЕНИЕ..."
+                          : "УДАЛИТЬ ИЗ КОРЗИНЫ"}
                       </button>
                     )}
                   </div>
