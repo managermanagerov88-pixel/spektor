@@ -12,9 +12,7 @@ const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET;
 const LOGO_URL =
   "https://spektor.onrender.com/courses/58436AA0-2DCE-4060-A6F0-9A6E1CC46E8A.png";
 
-const CATALOG_URL =
-  "https://spektor.onrender.com/courses/catalog.jpg";
-
+const CATALOG_URL = "https://spektor.onrender.com/courses/catalog.jpg";
 const STORE_URL = "https://spektor.onrender.com";
 const SUPPORT_URL = "https://t.me/spektor_mng";
 const PRIVACY_URL = "https://spektor.onrender.com/privacy";
@@ -29,12 +27,12 @@ const menuText =
 
 const menuButtons = {
   inline_keyboard: [
-    [{ text: "Открыть магазин", web_app: { url: STORE_URL }, style: "success" }],
-    [{ text: "Каталог курсов", callback_data: "catalog" }],
-    [{ text: "Мои курсы", callback_data: "my_courses" }],
-    [{ text: "Мои заявки", callback_data: "my_orders" }],
-    [{ text: "Информация", callback_data: "info" }],
-    [{ text: "Поддержка", url: SUPPORT_URL }]
+    [{ text: "Открыть магазин 🛍️", web_app: { url: STORE_URL }, style: "success" }],
+    [{ text: "Каталог курсов 🗂️", callback_data: "catalog" }],
+    [{ text: "Мои курсы 👤", callback_data: "my_courses" }],
+    [{ text: "Корзина 🛒", callback_data: "my_orders" }],
+    [{ text: "Информация ℹ️", callback_data: "info" }],
+    [{ text: "Поддержка ❗️", url: SUPPORT_URL }]
   ]
 };
 
@@ -301,7 +299,7 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
   });
 };
 
-// Создание заявки на покупку
+// Создание покупки
 const createPurchase = async (telegramUser, slug) => {
   const course = await getCourse(slug);
 
@@ -325,7 +323,7 @@ const createPurchase = async (telegramUser, slug) => {
 
   if (existingError) {
     console.error("Purchase check error:", existingError);
-    throw new Error("Не удалось проверить существующую заявку");
+    throw new Error("Не удалось проверить существующую покупку");
   }
 
   if (existing) {
@@ -348,7 +346,7 @@ const createPurchase = async (telegramUser, slug) => {
 
   if (purchaseError) {
     console.error("Purchase creation error:", purchaseError);
-    throw new Error("Не удалось создать заявку");
+    throw new Error("Не удалось создать покупку");
   }
 
   return {
@@ -367,10 +365,10 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
       return sendScreen(
         chatId,
         oldMessageId,
-        "<b>КУРС УЖЕ ПРИОБРЕТЁН</b>\n\nЭтот курс уже оплачен и доступен в магазине SPEKTOR.",
+        "<b>КУРС УЖЕ ПРИОБРЕТЁН</b>\n\nЭтот курс уже оплачен и доступен в разделе «Мои курсы».",
         {
           inline_keyboard: [
-            [{ text: "Мои курсы", callback_data: "my_courses" }],
+            [{ text: "Мои курсы 👤", callback_data: "my_courses" }],
             [{ text: "В главное меню", callback_data: "menu" }]
           ]
         }
@@ -381,10 +379,10 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
       return sendScreen(
         chatId,
         oldMessageId,
-        "<b>ЗАЯВКА УЖЕ СОЗДАНА</b>\n\nВы уже отправляли заявку на этот курс. Она ожидает подтверждения оплаты.\n\nВы можете продолжить оформление или отменить заявку в разделе «Мои заявки».",
+        "<b>ПОКУПКА УЖЕ В КОРЗИНЕ</b>\n\nЭтот курс уже добавлен в корзину и ожидает оплаты.",
         {
           inline_keyboard: [
-            [{ text: "Мои заявки", callback_data: "my_orders" }],
+            [{ text: "Открыть корзину 🛒", callback_data: "my_orders" }],
             [{ text: "В главное меню", callback_data: "menu" }]
           ]
         }
@@ -394,10 +392,10 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
     return sendScreen(
       chatId,
       oldMessageId,
-      "<b>ЗАЯВКА СОЗДАНА</b>\n\nВы успешно оформили заявку на курс.\n\nСейчас она имеет статус <b>ОЖИДАЕТ ОПЛАТЫ</b>.\n\nПосле подтверждения оплаты курс появится в разделе «Мои курсы».",
+      "<b>КУРС ДОБАВЛЕН В КОРЗИНУ</b>\n\nПокупка создана и ожидает оплаты. Вы можете посмотреть её в корзине.",
       {
         inline_keyboard: [
-          [{ text: "Мои заявки", callback_data: "my_orders" }],
+          [{ text: "Открыть корзину 🛒", callback_data: "my_orders" }],
           [{ text: "В главное меню", callback_data: "menu" }]
         ]
       }
@@ -408,7 +406,7 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
     return sendScreen(
       chatId,
       oldMessageId,
-      `<b>НЕ УДАЛОСЬ ОФОРМИТЬ ЗАЯВКУ</b>\n\n${escapeHTML(error.message || "Попробуйте позже")}`,
+      `<b>НЕ УДАЛОСЬ ДОБАВИТЬ В КОРЗИНУ</b>\n\n${escapeHTML(error.message || "Попробуйте позже")}`,
       {
         inline_keyboard: [
           [{ text: "Назад к курсу", callback_data: `course:${slug}` }],
@@ -419,7 +417,7 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
   }
 };
 
-// Отмена заявки через бота
+// Отмена покупки
 const cancelPurchase = async (chatId, oldMessageId, telegramUser, purchaseId) => {
   try {
     const user = await getOrCreateUser(telegramUser);
@@ -435,17 +433,17 @@ const cancelPurchase = async (chatId, oldMessageId, telegramUser, purchaseId) =>
 
     if (error) {
       console.error("Cancel purchase error:", error);
-      throw new Error("Не удалось отменить заявку");
+      throw new Error("Не удалось удалить покупку из корзины");
     }
 
     if (!purchase) {
       return sendScreen(
         chatId,
         oldMessageId,
-        "<b>НЕ УДАЛОСЬ ОТМЕНИТЬ ЗАЯВКУ</b>\n\nВозможно, она уже отменена или оплата уже подтверждена.",
+        "<b>НЕ УДАЛОСЬ ОТМЕНИТЬ ПОКУПКУ</b>\n\nВозможно, она уже отменена или оплата уже подтверждена.",
         {
           inline_keyboard: [
-            [{ text: "Обновить мои заявки", callback_data: "my_orders" }],
+            [{ text: "Открыть корзину 🛒", callback_data: "my_orders" }],
             [{ text: "В главное меню", callback_data: "menu" }]
           ]
         }
@@ -455,11 +453,11 @@ const cancelPurchase = async (chatId, oldMessageId, telegramUser, purchaseId) =>
     return sendScreen(
       chatId,
       oldMessageId,
-      "<b>ЗАЯВКА ОТМЕНЕНА</b>\n\nЗаявка отменена. Если вы захотите приобрести этот курс позже, сможете оформить новую.",
+      "<b>ПОКУПКА УДАЛЕНА ИЗ КОРЗИНЫ</b>\n\nЕсли захотите приобрести этот курс позже, сможете добавить его снова.",
       {
         inline_keyboard: [
-          [{ text: "Мои заявки", callback_data: "my_orders" }],
-          [{ text: "Каталог курсов", callback_data: "catalog" }],
+          [{ text: "Корзина 🛒", callback_data: "my_orders" }],
+          [{ text: "Каталог курсов 🗂️", callback_data: "catalog" }],
           [{ text: "В главное меню", callback_data: "menu" }]
         ]
       }
@@ -470,10 +468,10 @@ const cancelPurchase = async (chatId, oldMessageId, telegramUser, purchaseId) =>
     return sendScreen(
       chatId,
       oldMessageId,
-      "<b>ОШИБКА</b>\n\nНе удалось отменить заявку. Попробуйте позже.",
+      "<b>ОШИБКА</b>\n\nНе удалось удалить покупку из корзины. Попробуйте позже.",
       {
         inline_keyboard: [
-          [{ text: "Мои заявки", callback_data: "my_orders" }],
+          [{ text: "Корзина 🛒", callback_data: "my_orders" }],
           [{ text: "В главное меню", callback_data: "menu" }]
         ]
       }
@@ -481,7 +479,7 @@ const cancelPurchase = async (chatId, oldMessageId, telegramUser, purchaseId) =>
   }
 };
 
-// Мои заявки: только ожидающие оплаты
+// Корзина: только покупки, ожидающие оплаты
 const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
   try {
     const user = await getOrCreateUser(telegramUser);
@@ -494,26 +492,26 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
       .order("created_at", { ascending: false });
 
     if (error) {
-      console.error("My orders error:", error);
-      throw new Error("Не удалось загрузить заявки");
+      console.error("Cart loading error:", error);
+      throw new Error("Не удалось загрузить корзину");
     }
 
     if (!purchases || purchases.length === 0) {
       return sendScreen(
         chatId,
         oldMessageId,
-        "<b>МОИ ЗАЯВКИ</b>\n\nУ вас пока нет активных заявок.",
+        "<b>КОРЗИНА 🛒</b>\n\nВаша корзина пока пуста.\n\nВыберите курс в каталоге, чтобы добавить его сюда.",
         {
           inline_keyboard: [
-            [{ text: "Каталог курсов", callback_data: "catalog" }],
-            [{ text: "Мои курсы", callback_data: "my_courses" }],
+            [{ text: "Каталог курсов 🗂️", callback_data: "catalog" }],
+            [{ text: "Мои курсы 👤", callback_data: "my_courses" }],
             [{ text: "В главное меню", callback_data: "menu" }]
           ]
         }
       );
     }
 
-    let text = "<b>МОИ ЗАЯВКИ</b>\n\n";
+    let text = "<b>КОРЗИНА 🛒</b>\n\n";
 
     for (const purchase of purchases) {
       const courseTitle = purchase.courses?.title || "Курс";
@@ -534,26 +532,26 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
     for (const purchase of purchases) {
       buttons.push([
         {
-          text: `Отменить: ${purchase.courses?.title || "курс"}`,
+          text: `Удалить: ${purchase.courses?.title || "курс"}`,
           callback_data: `cancel:${purchase.id}`
         }
       ]);
     }
 
-    buttons.push([{ text: "Каталог курсов", callback_data: "catalog" }]);
-    buttons.push([{ text: "Мои курсы", callback_data: "my_courses" }]);
+    buttons.push([{ text: "Каталог курсов 🗂️", callback_data: "catalog" }]);
+    buttons.push([{ text: "Мои курсы 👤", callback_data: "my_courses" }]);
     buttons.push([{ text: "В главное меню", callback_data: "menu" }]);
 
     return sendScreen(chatId, oldMessageId, text, {
       inline_keyboard: buttons
     });
   } catch (error) {
-    console.error("My orders handler error:", error);
+    console.error("Cart handler error:", error);
 
     return sendScreen(
       chatId,
       oldMessageId,
-      "<b>НЕ УДАЛОСЬ ЗАГРУЗИТЬ ЗАЯВКИ</b>\n\nПопробуйте немного позже.",
+      "<b>НЕ УДАЛОСЬ ЗАГРУЗИТЬ КОРЗИНУ</b>\n\nПопробуйте немного позже.",
       {
         inline_keyboard: [
           [{ text: "Повторить", callback_data: "my_orders" }],
@@ -585,18 +583,18 @@ const sendMyCourses = async (chatId, oldMessageId, telegramUser) => {
       return sendScreen(
         chatId,
         oldMessageId,
-        "<b>МОИ КУРСЫ</b>\n\nУ вас пока нет оплаченных курсов.\n\nПосле подтверждения оплаты они появятся здесь.",
+        "<b>МОИ КУРСЫ 👤</b>\n\nУ вас пока нет оплаченных курсов.\n\nПосле подтверждения оплаты они появятся здесь.",
         {
           inline_keyboard: [
-            [{ text: "Каталог курсов", callback_data: "catalog" }],
-            [{ text: "Мои заявки", callback_data: "my_orders" }],
+            [{ text: "Каталог курсов 🗂️", callback_data: "catalog" }],
+            [{ text: "Корзина 🛒", callback_data: "my_orders" }],
             [{ text: "В главное меню", callback_data: "menu" }]
           ]
         }
       );
     }
 
-    let text = "<b>МОИ КУРСЫ</b>\n\n";
+    let text = "<b>МОИ КУРСЫ 👤</b>\n\n";
     const buttons = [];
 
     for (const purchase of purchases) {
@@ -617,8 +615,8 @@ const sendMyCourses = async (chatId, oldMessageId, telegramUser) => {
       }
     }
 
-    buttons.push([{ text: "Каталог курсов", callback_data: "catalog" }]);
-    buttons.push([{ text: "Мои заявки", callback_data: "my_orders" }]);
+    buttons.push([{ text: "Каталог курсов 🗂️", callback_data: "catalog" }]);
+    buttons.push([{ text: "Корзина 🛒", callback_data: "my_orders" }]);
     buttons.push([{ text: "В главное меню", callback_data: "menu" }]);
 
     return sendScreen(chatId, oldMessageId, text, {
