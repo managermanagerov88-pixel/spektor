@@ -9,7 +9,7 @@ const getSupabase = () =>
   );
 
 const verifyTelegramUser = (initData, botToken) => {
-  if (typeof initData !== "string" || !initData) {
+  if (typeof initData !== "string" || !initData || !botToken) {
     return null;
   }
 
@@ -86,38 +86,56 @@ const getDatabaseUser = async (supabase, telegramUser) => {
   return data;
 };
 
+const getVerifiedUser = async (request, body = null) => {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseSecret = process.env.SUPABASE_SECRET_KEY;
+
+  if (!botToken || !supabaseUrl || !supabaseSecret) {
+    return {
+      error: "Server configuration error",
+      status: 500
+    };
+  }
+
+  const initData = body
+    ? body.initData
+    : new URL(request.url).searchParams.get("initData");
+
+  const telegramUser = verifyTelegramUser(initData, botToken);
+
+  if (!telegramUser) {
+    return {
+      error: "Telegram verification failed",
+      status: 401
+    };
+  }
+
+  const supabase = getSupabase();
+  const user = await getDatabaseUser(supabase, telegramUser);
+
+  if (!user) {
+    return {
+      error: "User not found",
+      status: 404
+    };
+  }
+
+  return { supabase, user };
+};
+
 export async function GET(request) {
   try {
-    const botToken = process.env.TELEGRAM_BOT_TOKEN;
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseSecret = process.env.SUPABASE_SECRET_KEY;
+    const result = await getVerifiedUser(request);
 
-    if (!botToken || !supabaseUrl || !supabaseSecret) {
+    if (result.error) {
       return Response.json(
-        { error: "Server configuration error" },
-        { status: 500 }
+        { error: result.error },
+        { status: result.status }
       );
     }
 
-    const initData = new URL(request.url).searchParams.get("initData");
-    const telegramUser = verifyTelegramUser(initData, botToken);
-
-    if (!telegramUser) {
-      return Response.json(
-        { error: "Telegram verification failed" },
-        { status: 401 }
-      );
-    }
-
-    const supabase = createClient(supabaseUrl, supabaseSecret);
-    const user = await getDatabaseUser(supabase, telegramUser);
-
-    if (!user) {
-      return Response.json(
-        { error: "User not found" },
-        { status: 404 }
-      );
-    }
+    const { supabase, user } = result;
 
     const { data: purchases, error } = await supabase
       .from("purchases")
@@ -126,6 +144,7 @@ export async function GET(request) {
         amount,
         status,
         course_id,
+        created_at,
         courses!purchases_course_id_fkey (
           id,
           slug,
@@ -135,27 +154,41 @@ export async function GET(request) {
         )
       `)
       .eq("user_id", user.id)
-      .eq("status", "paid");
+      .order("created_at", { ascending: false });
 
     if (error) {
-      console.error("User courses loading error:", error);
+      console.error("User purchases loading error:", error);
 
       return Response.json(
-        { error: "Could not load purchased courses" },
+        { error: "Could not load purchases" },
         { status: 500 }
       );
     }
 
+    const allPurchases = (purchases || [])
+      .filter((purchase) => purchase.courses)
+      .map((purchase) => ({
+        id: purchase.id,
+        amount: purchase.amount,
+        status: purchase.status,
+        course_id: purchase.course_id,
+        created_at: purchase.created_at,
+        course: purchase.courses
+      }));
+
+    const paidCourses = allPurchases
+      .filter((purchase) => purchase.status === "paid")
+      .map((purchase) => ({
+        purchase_id: purchase.id,
+        amount: purchase.amount,
+        ...purchase.course
+      }));
+
     return Response.json(
       {
         success: true,
-        courses: (purchases || [])
-          .filter((purchase) => purchase.courses)
-          .map((purchase) => ({
-            purchase_id: purchase.id,
-            amount: purchase.amount,
-            ...purchase.courses
-          }))
+        courses: paidCourses,
+        purchases: allPurchases
       },
       {
         headers: {
@@ -175,19 +208,8 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const botToken = process.env.TELEGRAM_BOT_TOKEN;
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseSecret = process.env.SUPABASE_SECRET_KEY;
-
-    if (!botToken || !supabaseUrl || !supabaseSecret) {
-      return Response.json(
-        { error: "Server configuration error" },
-        { status: 500 }
-      );
-    }
-
     const body = await request.json();
-    const { initData, courseSlug } = body;
+    const { courseSlug } = body;
 
     if (typeof courseSlug !== "string" || !courseSlug.trim()) {
       return Response.json(
@@ -196,24 +218,16 @@ export async function POST(request) {
       );
     }
 
-    const telegramUser = verifyTelegramUser(initData, botToken);
+    const result = await getVerifiedUser(request, body);
 
-    if (!telegramUser) {
+    if (result.error) {
       return Response.json(
-        { error: "Telegram verification failed" },
-        { status: 401 }
+        { error: result.error },
+        { status: result.status }
       );
     }
 
-    const supabase = createClient(supabaseUrl, supabaseSecret);
-    const user = await getDatabaseUser(supabase, telegramUser);
-
-    if (!user) {
-      return Response.json(
-        { error: "User not found" },
-        { status: 404 }
-      );
-    }
+    const { supabase, user } = result;
 
     const { data: course, error: courseError } = await supabase
       .from("courses")
@@ -242,6 +256,8 @@ export async function POST(request) {
         .eq("user_id", user.id)
         .eq("course_id", course.id)
         .in("status", ["pending", "paid"])
+        .order("created_at", { ascending: false })
+        .limit(1)
         .maybeSingle();
 
     if (existingError) {
