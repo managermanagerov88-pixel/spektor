@@ -183,11 +183,15 @@ export async function GET(request) {
         ...purchase.course
       }));
 
+    const pendingPurchases = allPurchases.filter(
+      (purchase) => purchase.status === "pending"
+    );
+
     return Response.json(
       {
         success: true,
         courses: paidCourses,
-        purchases: allPurchases
+        purchases: pendingPurchases
       },
       {
         headers: {
