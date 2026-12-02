@@ -18,6 +18,11 @@ const SUPPORT_URL = "https://t.me/spektor_mng";
 const PRIVACY_URL = "https://spektor.onrender.com/privacy";
 const TERMS_URL = "https://spektor.onrender.com/terms";
 
+// Привязка Telegram-каналов к курсам
+const CHANNEL_COURSES = {
+  "-1003985783822": "chatting"
+};
+
 const menuText =
   "<b>SPEKTOR — store полезных знаний в разных нишах 🧠</b>\n\n" +
   "Мы собрали материалы из открытых и закрытых источников и объединили их в одном месте\n\n" +
@@ -183,6 +188,145 @@ const getOrCreateUser = async (telegramUser) => {
   }
 
   return data;
+};
+
+// Проверка, оплачен ли конкретный курс пользователем
+const hasPaidCourse = async (telegramId, courseSlug) => {
+  const { data: user, error: userError } = await supabase
+    .from("users")
+    .select("id")
+    .eq("telegram_id", telegramId)
+    .maybeSingle();
+
+  if (userError) {
+    console.error("Paid course user lookup error:", userError);
+    throw new Error("Не удалось проверить пользователя");
+  }
+
+  if (!user) return false;
+
+  const course = await getCourse(courseSlug);
+
+  if (!course) return false;
+
+  const { data: purchase, error: purchaseError } = await supabase
+    .from("purchases")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("course_id", course.id)
+    .eq("status", "paid")
+    .limit(1)
+    .maybeSingle();
+
+  if (purchaseError) {
+    console.error("Paid course purchase lookup error:", purchaseError);
+    throw new Error("Не удалось проверить оплату");
+  }
+
+  return Boolean(purchase);
+};
+
+// Одобрение сохранённой заявки на вступление
+const approveJoinRequest = async (telegramId, chatId) => {
+  const result = await telegram("approveChatJoinRequest", {
+    chat_id: chatId,
+    user_id: telegramId
+  });
+
+  if (!result.ok) {
+    return false;
+  }
+
+  const { error } = await supabase
+    .from("channel_join_requests")
+    .delete()
+    .eq("telegram_id", telegramId)
+    .eq("chat_id", chatId);
+
+  if (error) {
+    console.error("Join request cleanup error:", error);
+  }
+
+  return true;
+};
+
+// Обработка новой заявки на вступление в канал
+const handleChatJoinRequest = async (joinRequest) => {
+  const chatId = joinRequest.chat?.id;
+  const telegramId = joinRequest.from?.id;
+
+  if (!chatId || !telegramId) {
+    console.error("Join request is missing chat or user ID");
+    return;
+  }
+
+  const courseSlug = CHANNEL_COURSES[String(chatId)];
+
+  // Не обрабатываем каналы, которые не подключены к SPEKTOR
+  if (!courseSlug) {
+    console.log("Join request from an unconfigured channel:", chatId);
+    return;
+  }
+
+  // Сохраняем заявку, чтобы одобрить её после оплаты
+  const { error: saveError } = await supabase
+    .from("channel_join_requests")
+    .upsert(
+      {
+        telegram_id: telegramId,
+        chat_id: chatId,
+        course_slug: courseSlug
+      },
+      {
+        onConflict: "telegram_id,chat_id"
+      }
+    );
+
+  if (saveError) {
+    console.error("Join request save error:", saveError);
+    throw new Error("Не удалось сохранить заявку на вступление");
+  }
+
+  // Проверяем наличие оплаченного курса
+  const isPaid = await hasPaidCourse(telegramId, courseSlug);
+
+  if (!isPaid) {
+    console.log(
+      `Join request is waiting for payment: user ${telegramId}, course ${courseSlug}`
+    );
+
+    // Не одобряем и не отклоняем заявку
+    return;
+  }
+
+  // Если курс оплачен, одобряем вступление
+  await approveJoinRequest(telegramId, chatId);
+};
+
+// Вызывается после подтверждения оплаты.
+// Одобряет все сохранённые заявки пользователя на оплаченный курс.
+const approvePendingJoinRequests = async (telegramId, courseSlug) => {
+  const { data: requests, error } = await supabase
+    .from("channel_join_requests")
+    .select("telegram_id, chat_id")
+    .eq("telegram_id", telegramId)
+    .eq("course_slug", courseSlug);
+
+  if (error) {
+    console.error("Pending join requests lookup error:", error);
+    throw new Error("Не удалось найти ожидающие заявки");
+  }
+
+  if (!requests || requests.length === 0) {
+    return;
+  }
+
+  for (const joinRequest of requests) {
+    await approveJoinRequest(
+      joinRequest.telegram_id,
+      joinRequest.chat_id
+    );
+  }
 };
 
 const sendCatalog = async (chatId, oldMessageId) => {
@@ -665,6 +809,13 @@ export async function POST(request) {
     }
 
     const update = await request.json();
+
+    // Заявка на вступление в закрытый канал
+    if (update.chat_join_request) {
+      await handleChatJoinRequest(update.chat_join_request);
+
+      return Response.json({ ok: true });
+    }
 
     if (update.message) {
       const message = update.message;
