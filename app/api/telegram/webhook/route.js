@@ -9,6 +9,9 @@ const supabase = createClient(
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET;
 
+// Только этот Telegram ID может подтверждать оплату
+const ADMIN_TELEGRAM_ID = 1125040535;
+
 const LOGO_URL =
   "https://spektor.onrender.com/courses/58436AA0-2DCE-4060-A6F0-9A6E1CC46E8A.png";
 
@@ -18,7 +21,6 @@ const SUPPORT_URL = "https://t.me/spektor_mng";
 const PRIVACY_URL = "https://spektor.onrender.com/privacy";
 const TERMS_URL = "https://spektor.onrender.com/terms";
 
-// Привязка Telegram-каналов к курсам
 const CHANNEL_COURSES = {
   "-1003985783822": "chatting"
 };
@@ -69,9 +71,7 @@ const escapeHTML = (value = "") =>
 const formatRubles = (value) => {
   const amount = Number(value);
 
-  if (!Number.isFinite(amount)) {
-    return escapeHTML(value);
-  }
+  if (!Number.isFinite(amount)) return escapeHTML(value);
 
   return (
     new Intl.NumberFormat("ru-RU", {
@@ -190,7 +190,6 @@ const getOrCreateUser = async (telegramUser) => {
   return data;
 };
 
-// Проверка, оплачен ли конкретный курс пользователем
 const hasPaidCourse = async (telegramId, courseSlug) => {
   const { data: user, error: userError } = await supabase
     .from("users")
@@ -206,7 +205,6 @@ const hasPaidCourse = async (telegramId, courseSlug) => {
   if (!user) return false;
 
   const course = await getCourse(courseSlug);
-
   if (!course) return false;
 
   const { data: purchase, error: purchaseError } = await supabase
@@ -226,16 +224,13 @@ const hasPaidCourse = async (telegramId, courseSlug) => {
   return Boolean(purchase);
 };
 
-// Одобрение сохранённой заявки на вступление
 const approveJoinRequest = async (telegramId, chatId) => {
   const result = await telegram("approveChatJoinRequest", {
     chat_id: chatId,
     user_id: telegramId
   });
 
-  if (!result.ok) {
-    return false;
-  }
+  if (!result.ok) return false;
 
   const { error } = await supabase
     .from("channel_join_requests")
@@ -250,7 +245,6 @@ const approveJoinRequest = async (telegramId, chatId) => {
   return true;
 };
 
-// Обработка новой заявки на вступление в канал
 const handleChatJoinRequest = async (joinRequest) => {
   const chatId = joinRequest.chat?.id;
   const telegramId = joinRequest.from?.id;
@@ -261,14 +255,8 @@ const handleChatJoinRequest = async (joinRequest) => {
   }
 
   const courseSlug = CHANNEL_COURSES[String(chatId)];
+  if (!courseSlug) return;
 
-  // Не обрабатываем каналы, которые не подключены к SPEKTOR
-  if (!courseSlug) {
-    console.log("Join request from an unconfigured channel:", chatId);
-    return;
-  }
-
-  // Сохраняем заявку, чтобы одобрить её после оплаты
   const { error: saveError } = await supabase
     .from("channel_join_requests")
     .upsert(
@@ -277,9 +265,7 @@ const handleChatJoinRequest = async (joinRequest) => {
         chat_id: chatId,
         course_slug: courseSlug
       },
-      {
-        onConflict: "telegram_id,chat_id"
-      }
+      { onConflict: "telegram_id,chat_id" }
     );
 
   if (saveError) {
@@ -287,24 +273,19 @@ const handleChatJoinRequest = async (joinRequest) => {
     throw new Error("Не удалось сохранить заявку на вступление");
   }
 
-  // Проверяем наличие оплаченного курса
   const isPaid = await hasPaidCourse(telegramId, courseSlug);
 
   if (!isPaid) {
     console.log(
-      `Join request is waiting for payment: user ${telegramId}, course ${courseSlug}`
+      `Join request waiting for payment: ${telegramId}, ${courseSlug}`
     );
-
-    // Не одобряем и не отклоняем заявку
     return;
   }
 
-  // Если курс оплачен, одобряем вступление
   await approveJoinRequest(telegramId, chatId);
 };
 
-// Вызывается после подтверждения оплаты.
-// Одобряет все сохранённые заявки пользователя на оплаченный курс.
+// Одобрение всех сохранённых заявок пользователя на курс
 const approvePendingJoinRequests = async (telegramId, courseSlug) => {
   const { data: requests, error } = await supabase
     .from("channel_join_requests")
@@ -317,16 +298,157 @@ const approvePendingJoinRequests = async (telegramId, courseSlug) => {
     throw new Error("Не удалось найти ожидающие заявки");
   }
 
-  if (!requests || requests.length === 0) {
-    return;
-  }
+  let approved = 0;
+  let failed = 0;
 
-  for (const joinRequest of requests) {
-    await approveJoinRequest(
+  for (const joinRequest of requests || []) {
+    const success = await approveJoinRequest(
       joinRequest.telegram_id,
       joinRequest.chat_id
     );
+
+    if (success) approved++;
+    else failed++;
   }
+
+  return {
+    total: (requests || []).length,
+    approved,
+    failed
+  };
+};
+
+// Ручное подтверждение оплаты администратором
+const confirmPurchase = async (chatId, telegramUser, purchaseId) => {
+  if (Number(telegramUser?.id) !== ADMIN_TELEGRAM_ID) {
+    return telegram("sendMessage", {
+      chat_id: chatId,
+      text: "У вас нет доступа к этой команде."
+    });
+  }
+
+  if (!purchaseId) {
+    return telegram("sendMessage", {
+      chat_id: chatId,
+      text: "Укажите ID покупки.\n\nПример:\n/paid ID_ПОКУПКИ"
+    });
+  }
+
+  const { data: purchase, error: purchaseError } = await supabase
+    .from("purchases")
+    .select("id, user_id, course_id, status")
+    .eq("id", purchaseId)
+    .maybeSingle();
+
+  if (purchaseError) {
+    console.error("Admin purchase lookup error:", purchaseError);
+
+    return telegram("sendMessage", {
+      chat_id: chatId,
+      text: "Не удалось проверить покупку. Проверьте журнал Render."
+    });
+  }
+
+  if (!purchase) {
+    return telegram("sendMessage", {
+      chat_id: chatId,
+      text: "Покупка с таким ID не найдена."
+    });
+  }
+
+  if (purchase.status === "paid") {
+    return telegram("sendMessage", {
+      chat_id: chatId,
+      text: "Эта покупка уже отмечена как оплаченная."
+    });
+  }
+
+  if (purchase.status !== "pending") {
+    return telegram("sendMessage", {
+      chat_id: chatId,
+      text: `Нельзя подтвердить покупку со статусом: ${purchase.status}`
+    });
+  }
+
+  const { data: user, error: userError } = await supabase
+    .from("users")
+    .select("telegram_id")
+    .eq("id", purchase.user_id)
+    .maybeSingle();
+
+  if (userError || !user) {
+    console.error("Admin purchase user lookup error:", userError);
+
+    return telegram("sendMessage", {
+      chat_id: chatId,
+      text: "Не удалось найти покупателя."
+    });
+  }
+
+  const { data: course, error: courseError } = await supabase
+    .from("courses")
+    .select("slug, title")
+    .eq("id", purchase.course_id)
+    .maybeSingle();
+
+  if (courseError || !course) {
+    console.error("Admin purchase course lookup error:", courseError);
+
+    return telegram("sendMessage", {
+      chat_id: chatId,
+      text: "Не удалось найти курс покупки."
+    });
+  }
+
+  const { data: updatedPurchase, error: updateError } = await supabase
+    .from("purchases")
+    .update({ status: "paid" })
+    .eq("id", purchaseId)
+    .eq("status", "pending")
+    .select("id")
+    .maybeSingle();
+
+  if (updateError || !updatedPurchase) {
+    console.error("Admin purchase update error:", updateError);
+
+    return telegram("sendMessage", {
+      chat_id: chatId,
+      text: "Не удалось подтвердить оплату. Возможно, статус уже изменился."
+    });
+  }
+
+  let joinResult = { total: 0, approved: 0, failed: 0 };
+
+  try {
+    joinResult = await approvePendingJoinRequests(
+      user.telegram_id,
+      course.slug
+    );
+  } catch (error) {
+    console.error("Auto approval after payment error:", error);
+  }
+
+  let resultText =
+    `ОПЛАТА ПОДТВЕРЖДЕНА\n\n` +
+    `Покупка: ${escapeHTML(purchaseId)}\n` +
+    `Курс: ${escapeHTML(course.title || course.slug)}\n` +
+    `Telegram ID покупателя: ${user.telegram_id}\n\n`;
+
+  if (joinResult.approved > 0) {
+    resultText += `Заявка на вступление одобрена: ${joinResult.approved}`;
+  } else if (joinResult.failed > 0) {
+    resultText +=
+      "Оплата подтверждена, но Telegram не принял одобрение заявки. Проверьте права бота и наличие активной заявки.";
+  } else {
+    resultText +=
+      "Оплата подтверждена. Сохранённых заявок на вступление пока нет.";
+  }
+
+  return telegram("sendMessage", {
+    chat_id: chatId,
+    text: resultText,
+    parse_mode: "HTML"
+  });
 };
 
 const sendCatalog = async (chatId, oldMessageId) => {
@@ -443,12 +565,10 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
   });
 };
 
-// Создание покупки
 const createPurchase = async (telegramUser, slug) => {
   const course = await getCourse(slug);
 
   if (!course) throw new Error("Курс не найден");
-
   if (isCourseComingSoon(course, slug)) {
     throw new Error("Этот курс пока недоступен");
   }
@@ -500,7 +620,6 @@ const createPurchase = async (telegramUser, slug) => {
   };
 };
 
-// Покупка курса через бота
 const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
   try {
     const result = await createPurchase(telegramUser, slug);
@@ -561,7 +680,6 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
   }
 };
 
-// Отмена покупки
 const cancelPurchase = async (chatId, oldMessageId, telegramUser, purchaseId) => {
   try {
     const user = await getOrCreateUser(telegramUser);
@@ -623,7 +741,6 @@ const cancelPurchase = async (chatId, oldMessageId, telegramUser, purchaseId) =>
   }
 };
 
-// Корзина: только покупки, ожидающие оплаты
 const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
   try {
     const user = await getOrCreateUser(telegramUser);
@@ -706,7 +823,6 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
   }
 };
 
-// Мои курсы: только оплаченные
 const sendMyCourses = async (chatId, oldMessageId, telegramUser) => {
   try {
     const user = await getOrCreateUser(telegramUser);
@@ -810,10 +926,8 @@ export async function POST(request) {
 
     const update = await request.json();
 
-    // Заявка на вступление в закрытый канал
     if (update.chat_join_request) {
       await handleChatJoinRequest(update.chat_join_request);
-
       return Response.json({ ok: true });
     }
 
@@ -821,6 +935,17 @@ export async function POST(request) {
       const message = update.message;
       const chatId = message.chat.id;
       const messageText = message.text || "";
+      const telegramUser = message.from;
+
+      // Команда администратора: /paid ID_ПОКУПКИ
+      if (messageText.startsWith("/paid")) {
+        const parts = messageText.trim().split(/\s+/);
+        const purchaseId = parts[1] || null;
+
+        await confirmPurchase(chatId, telegramUser, purchaseId);
+
+        return Response.json({ ok: true });
+      }
 
       if (
         messageText === "/start" ||
@@ -844,9 +969,7 @@ export async function POST(request) {
         callback_query_id: callback.id
       });
 
-      if (!chatId) {
-        return Response.json({ ok: true });
-      }
+      if (!chatId) return Response.json({ ok: true });
 
       if (data === "menu") {
         await sendMainMenu(chatId, oldMessageId);
