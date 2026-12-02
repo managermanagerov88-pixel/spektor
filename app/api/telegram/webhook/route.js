@@ -297,7 +297,6 @@ const createPurchase = async (telegramUser, slug) => {
 
   const user = await getOrCreateUser(telegramUser);
 
-  // Проверяем существующие заявки. Берём только одну последнюю запись.
   const { data: existing, error: existingError } = await supabase
     .from("purchases")
     .select("id, status")
@@ -352,7 +351,7 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
       return sendScreen(
         chatId,
         oldMessageId,
-        "<b>КУРС УЖЕ ПРИОБРЕТЁН</b>\n\nЭтот курс уже есть в разделе «Мои заявки» и доступен в вашем магазине SPEKTOR.",
+        "<b>КУРС УЖЕ ПРИОБРЕТЁН</b>\n\nЭтот курс уже оплачен и доступен в магазине SPEKTOR.",
         {
           inline_keyboard: [
             [{ text: "Мои заявки", callback_data: "my_orders" }],
@@ -366,7 +365,7 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
       return sendScreen(
         chatId,
         oldMessageId,
-        "<b>ЗАЯВКА УЖЕ СОЗДАНА</b>\n\nВы уже отправляли заявку на этот курс. Она ожидает подтверждения оплаты.\n\nПовторно оформлять её не нужно.",
+        "<b>ЗАЯВКА УЖЕ СОЗДАНА</b>\n\nВы уже отправляли заявку на этот курс. Она ожидает подтверждения оплаты.\n\nВы можете продолжить оформление или отменить заявку в разделе «Мои заявки».",
         {
           inline_keyboard: [
             [{ text: "Мои заявки", callback_data: "my_orders" }],
@@ -397,6 +396,68 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
       {
         inline_keyboard: [
           [{ text: "Назад к курсу", callback_data: `course:${slug}` }],
+          [{ text: "В главное меню", callback_data: "menu" }]
+        ]
+      }
+    );
+  }
+};
+
+// Отмена заявки через бота
+const cancelPurchase = async (chatId, oldMessageId, telegramUser, purchaseId) => {
+  try {
+    const user = await getOrCreateUser(telegramUser);
+
+    const { data: purchase, error } = await supabase
+      .from("purchases")
+      .update({ status: "cancelled" })
+      .eq("id", purchaseId)
+      .eq("user_id", user.id)
+      .eq("status", "pending")
+      .select("id")
+      .maybeSingle();
+
+    if (error) {
+      console.error("Cancel purchase error:", error);
+      throw new Error("Не удалось отменить заявку");
+    }
+
+    if (!purchase) {
+      return sendScreen(
+        chatId,
+        oldMessageId,
+        "<b>НЕ УДАЛОСЬ ОТМЕНИТЬ ЗАЯВКУ</b>\n\nВозможно, она уже отменена или оплата уже подтверждена.",
+        {
+          inline_keyboard: [
+            [{ text: "Обновить мои заявки", callback_data: "my_orders" }],
+            [{ text: "В главное меню", callback_data: "menu" }]
+          ]
+        }
+      );
+    }
+
+    return sendScreen(
+      chatId,
+      oldMessageId,
+      "<b>ЗАЯВКА ОТМЕНЕНА</b>\n\nЗаявка отменена. Если вы захотите приобрести этот курс позже, сможете оформить новую.",
+      {
+        inline_keyboard: [
+          [{ text: "Мои заявки", callback_data: "my_orders" }],
+          [{ text: "Каталог курсов", callback_data: "catalog" }],
+          [{ text: "В главное меню", callback_data: "menu" }]
+        ]
+      }
+    );
+  } catch (error) {
+    console.error("Cancel handler error:", error);
+
+    return sendScreen(
+      chatId,
+      oldMessageId,
+      "<b>ОШИБКА</b>\n\nНе удалось отменить заявку. Попробуйте позже.",
+      {
+        inline_keyboard: [
+          [{ text: "Мои заявки", callback_data: "my_orders" }],
           [{ text: "В главное меню", callback_data: "menu" }]
         ]
       }
@@ -462,6 +523,22 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
       "<i>Оплаченные курсы также отображаются в разделе «Мои курсы» внутри магазина SPEKTOR.</i>";
 
     const buttons = [];
+
+    // Кнопки отмены только для неоплаченных заявок
+    for (const purchase of purchases) {
+      if (purchase.status === "pending") {
+        const title = purchase.courses?.title || "курс";
+
+        buttons.push([
+          {
+            text: `Отменить: ${title}`,
+            callback_data: `cancel:${purchase.id}`
+          }
+        ]);
+      }
+    }
+
+    // Кнопки открытия только для оплаченных курсов
     const paidPurchases = purchases.filter(
       (purchase) => purchase.status === "paid"
     );
@@ -579,6 +656,15 @@ export async function POST(request) {
           oldMessageId,
           telegramUser,
           slug
+        );
+      } else if (data.startsWith("cancel:")) {
+        const purchaseId = data.replace("cancel:", "");
+
+        await cancelPurchase(
+          chatId,
+          oldMessageId,
+          telegramUser,
+          purchaseId
         );
       } else if (data === "my_orders") {
         await sendMyOrders(
