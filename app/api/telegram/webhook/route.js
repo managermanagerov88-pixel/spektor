@@ -62,6 +62,20 @@ const escapeHTML = (value = "") =>
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
+const formatRubles = (value) => {
+  const amount = Number(value);
+
+  if (!Number.isFinite(amount)) {
+    return escapeHTML(value);
+  }
+
+  return (
+    new Intl.NumberFormat("ru-RU", {
+      maximumFractionDigits: 2
+    }).format(amount) + " ₽"
+  );
+};
+
 const deletePreviousMessage = async (chatId, messageId) => {
   if (!chatId || !messageId) return;
 
@@ -228,7 +242,7 @@ const getChattingDescription = () =>
   "Ты узнаешь, как устроена работа на <b>OnlyFans</b>, научишься общаться с мемберами, выстраивать эффективные переписки, работать с платным контентом, проводить рассылки и увеличивать продажи\n\n" +
   "В курсе разобраны <b>основные инструменты чаттера, рабочие процессы, поиск вакансий и особенности заработка</b>. Обучение подойдёт даже тем, кто раньше не сталкивался с этой сферой\n\n" +
   "<b>Всё необходимое для старта в профессии чаттера в одном обучении</b>\n\n" +
-  "<b>Стоимость: 35$ ≈ 2875₽</b>";
+  "<b>Стоимость: 35$ ≈ 2 875 ₽</b>";
 
 const sendCourse = async (chatId, oldMessageId, slug) => {
   const course = await getCourse(slug);
@@ -251,8 +265,8 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
     const title = escapeHTML(course.title || course.name || slug);
     const subtitle = escapeHTML(course.subtitle || "");
     const description = escapeHTML(course.description || "");
-    const price = course.price
-      ? `\n\n<b>Стоимость:</b> ${escapeHTML(course.price)}`
+    const price = course.price !== null && course.price !== undefined
+      ? `\n\n<b>Стоимость:</b> ${formatRubles(course.price)}`
       : "";
 
     caption =
@@ -474,6 +488,7 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
       .from("purchases")
       .select("id, amount, status, courses!purchases_course_id_fkey(title, slug)")
       .eq("user_id", user.id)
+      .in("status", ["pending", "paid"])
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -485,7 +500,7 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
       return sendScreen(
         chatId,
         oldMessageId,
-        "<b>МОИ ЗАЯВКИ</b>\n\nУ вас пока нет оформленных заявок.\n\nВыберите курс в каталоге, чтобы начать обучение.",
+        "<b>МОИ ЗАЯВКИ</b>\n\nУ вас пока нет активных заявок.\n\nВыберите курс в каталоге, чтобы начать обучение.",
         {
           inline_keyboard: [
             [{ text: "Каталог курсов", callback_data: "catalog" }],
@@ -497,9 +512,7 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
 
     const statusLabels = {
       pending: "ОЖИДАЕТ ОПЛАТЫ",
-      paid: "ОПЛАЧЕНО",
-      cancelled: "ОТМЕНЕНО",
-      refunded: "ВОЗВРАТ"
+      paid: "ОПЛАЧЕНО"
     };
 
     let text = "<b>МОИ ЗАЯВКИ</b>\n\n";
@@ -513,7 +526,7 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
         `Статус: <b>${escapeHTML(status)}</b>\n`;
 
       if (purchase.amount !== null && purchase.amount !== undefined) {
-        text += `Стоимость: ${escapeHTML(purchase.amount)}\n`;
+        text += `Стоимость: <b>${formatRubles(purchase.amount)}</b>\n`;
       }
 
       text += "\n";
@@ -524,7 +537,7 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
 
     const buttons = [];
 
-    // Кнопки отмены только для неоплаченных заявок
+    // Кнопки отмены только для ожидающих оплаты заявок
     for (const purchase of purchases) {
       if (purchase.status === "pending") {
         const title = purchase.courses?.title || "курс";
