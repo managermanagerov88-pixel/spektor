@@ -31,6 +31,7 @@ const menuButtons = {
   inline_keyboard: [
     [{ text: "Открыть магазин", web_app: { url: STORE_URL }, style: "success" }],
     [{ text: "Каталог курсов", callback_data: "catalog" }],
+    [{ text: "Мои курсы", callback_data: "my_courses" }],
     [{ text: "Мои заявки", callback_data: "my_orders" }],
     [{ text: "Информация", callback_data: "info" }],
     [{ text: "Поддержка", url: SUPPORT_URL }]
@@ -265,9 +266,10 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
     const title = escapeHTML(course.title || course.name || slug);
     const subtitle = escapeHTML(course.subtitle || "");
     const description = escapeHTML(course.description || "");
-    const price = course.price !== null && course.price !== undefined
-      ? `\n\n<b>Стоимость:</b> ${formatRubles(course.price)}`
-      : "";
+    const price =
+      course.price !== null && course.price !== undefined
+        ? `\n\n<b>Стоимость:</b> ${formatRubles(course.price)}`
+        : "";
 
     caption =
       `<b>${title}</b>\n` +
@@ -368,7 +370,7 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
         "<b>КУРС УЖЕ ПРИОБРЕТЁН</b>\n\nЭтот курс уже оплачен и доступен в магазине SPEKTOR.",
         {
           inline_keyboard: [
-            [{ text: "Мои заявки", callback_data: "my_orders" }],
+            [{ text: "Мои курсы", callback_data: "my_courses" }],
             [{ text: "В главное меню", callback_data: "menu" }]
           ]
         }
@@ -392,7 +394,7 @@ const handleBuy = async (chatId, oldMessageId, telegramUser, slug) => {
     return sendScreen(
       chatId,
       oldMessageId,
-      "<b>ЗАЯВКА СОЗДАНА</b>\n\nВы успешно оформили заявку на курс.\n\nСейчас она имеет статус <b>ОЖИДАЕТ ОПЛАТЫ</b>.\n\nПосле подтверждения оплаты курс появится в разделе «Мои курсы» в магазине SPEKTOR.",
+      "<b>ЗАЯВКА СОЗДАНА</b>\n\nВы успешно оформили заявку на курс.\n\nСейчас она имеет статус <b>ОЖИДАЕТ ОПЛАТЫ</b>.\n\nПосле подтверждения оплаты курс появится в разделе «Мои курсы».",
       {
         inline_keyboard: [
           [{ text: "Мои заявки", callback_data: "my_orders" }],
@@ -479,7 +481,7 @@ const cancelPurchase = async (chatId, oldMessageId, telegramUser, purchaseId) =>
   }
 };
 
-// Мои заявки и оплаченные курсы
+// Мои заявки: только ожидающие оплаты
 const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
   try {
     const user = await getOrCreateUser(telegramUser);
@@ -488,7 +490,7 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
       .from("purchases")
       .select("id, amount, status, courses!purchases_course_id_fkey(title, slug)")
       .eq("user_id", user.id)
-      .in("status", ["pending", "paid"])
+      .eq("status", "pending")
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -500,30 +502,25 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
       return sendScreen(
         chatId,
         oldMessageId,
-        "<b>МОИ ЗАЯВКИ</b>\n\nУ вас пока нет активных заявок.\n\nВыберите курс в каталоге, чтобы начать обучение.",
+        "<b>МОИ ЗАЯВКИ</b>\n\nУ вас пока нет активных заявок.",
         {
           inline_keyboard: [
             [{ text: "Каталог курсов", callback_data: "catalog" }],
+            [{ text: "Мои курсы", callback_data: "my_courses" }],
             [{ text: "В главное меню", callback_data: "menu" }]
           ]
         }
       );
     }
 
-    const statusLabels = {
-      pending: "ОЖИДАЕТ ОПЛАТЫ",
-      paid: "ОПЛАЧЕНО"
-    };
-
     let text = "<b>МОИ ЗАЯВКИ</b>\n\n";
 
     for (const purchase of purchases) {
       const courseTitle = purchase.courses?.title || "Курс";
-      const status = statusLabels[purchase.status] || purchase.status;
 
       text +=
         `<b>${escapeHTML(courseTitle)}</b>\n` +
-        `Статус: <b>${escapeHTML(status)}</b>\n`;
+        "Статус: <b>ОЖИДАЕТ ОПЛАТЫ</b>\n";
 
       if (purchase.amount !== null && purchase.amount !== undefined) {
         text += `Стоимость: <b>${formatRubles(purchase.amount)}</b>\n`;
@@ -532,44 +529,19 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
       text += "\n";
     }
 
-    text +=
-      "<i>Оплаченные курсы также отображаются в разделе «Мои курсы» внутри магазина SPEKTOR.</i>";
-
     const buttons = [];
 
-    // Кнопки отмены только для ожидающих оплаты заявок
     for (const purchase of purchases) {
-      if (purchase.status === "pending") {
-        const title = purchase.courses?.title || "курс";
-
-        buttons.push([
-          {
-            text: `Отменить: ${title}`,
-            callback_data: `cancel:${purchase.id}`
-          }
-        ]);
-      }
-    }
-
-    // Кнопки открытия только для оплаченных курсов
-    const paidPurchases = purchases.filter(
-      (purchase) => purchase.status === "paid"
-    );
-
-    for (const purchase of paidPurchases) {
-      if (purchase.courses?.slug) {
-        buttons.push([
-          {
-            text: `Открыть: ${purchase.courses.title || "Курс"}`,
-            web_app: {
-              url: `${STORE_URL}/courses/${purchase.courses.slug}`
-            }
-          }
-        ]);
-      }
+      buttons.push([
+        {
+          text: `Отменить: ${purchase.courses?.title || "курс"}`,
+          callback_data: `cancel:${purchase.id}`
+        }
+      ]);
     }
 
     buttons.push([{ text: "Каталог курсов", callback_data: "catalog" }]);
+    buttons.push([{ text: "Мои курсы", callback_data: "my_courses" }]);
     buttons.push([{ text: "В главное меню", callback_data: "menu" }]);
 
     return sendScreen(chatId, oldMessageId, text, {
@@ -585,6 +557,83 @@ const sendMyOrders = async (chatId, oldMessageId, telegramUser) => {
       {
         inline_keyboard: [
           [{ text: "Повторить", callback_data: "my_orders" }],
+          [{ text: "В главное меню", callback_data: "menu" }]
+        ]
+      }
+    );
+  }
+};
+
+// Мои курсы: только оплаченные
+const sendMyCourses = async (chatId, oldMessageId, telegramUser) => {
+  try {
+    const user = await getOrCreateUser(telegramUser);
+
+    const { data: purchases, error } = await supabase
+      .from("purchases")
+      .select("id, courses!purchases_course_id_fkey(title, slug)")
+      .eq("user_id", user.id)
+      .eq("status", "paid")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      console.error("My courses error:", error);
+      throw new Error("Не удалось загрузить курсы");
+    }
+
+    if (!purchases || purchases.length === 0) {
+      return sendScreen(
+        chatId,
+        oldMessageId,
+        "<b>МОИ КУРСЫ</b>\n\nУ вас пока нет оплаченных курсов.\n\nПосле подтверждения оплаты они появятся здесь.",
+        {
+          inline_keyboard: [
+            [{ text: "Каталог курсов", callback_data: "catalog" }],
+            [{ text: "Мои заявки", callback_data: "my_orders" }],
+            [{ text: "В главное меню", callback_data: "menu" }]
+          ]
+        }
+      );
+    }
+
+    let text = "<b>МОИ КУРСЫ</b>\n\n";
+    const buttons = [];
+
+    for (const purchase of purchases) {
+      const title = purchase.courses?.title || "Курс";
+      const slug = purchase.courses?.slug;
+
+      text += `• <b>${escapeHTML(title)}</b>\n\n`;
+
+      if (slug) {
+        buttons.push([
+          {
+            text: `Открыть: ${title}`,
+            web_app: {
+              url: `${STORE_URL}/courses/${slug}`
+            }
+          }
+        ]);
+      }
+    }
+
+    buttons.push([{ text: "Каталог курсов", callback_data: "catalog" }]);
+    buttons.push([{ text: "Мои заявки", callback_data: "my_orders" }]);
+    buttons.push([{ text: "В главное меню", callback_data: "menu" }]);
+
+    return sendScreen(chatId, oldMessageId, text, {
+      inline_keyboard: buttons
+    });
+  } catch (error) {
+    console.error("My courses handler error:", error);
+
+    return sendScreen(
+      chatId,
+      oldMessageId,
+      "<b>НЕ УДАЛОСЬ ЗАГРУЗИТЬ КУРСЫ</b>\n\nПопробуйте немного позже.",
+      {
+        inline_keyboard: [
+          [{ text: "Повторить", callback_data: "my_courses" }],
           [{ text: "В главное меню", callback_data: "menu" }]
         ]
       }
@@ -656,6 +705,10 @@ export async function POST(request) {
         await sendInfo(chatId, oldMessageId);
       } else if (data === "catalog") {
         await sendCatalog(chatId, oldMessageId);
+      } else if (data === "my_orders") {
+        await sendMyOrders(chatId, oldMessageId, telegramUser);
+      } else if (data === "my_courses") {
+        await sendMyCourses(chatId, oldMessageId, telegramUser);
       } else if (data.startsWith("course:")) {
         const slug = data.replace("course:", "");
         await sendCourse(chatId, oldMessageId, slug);
@@ -663,28 +716,10 @@ export async function POST(request) {
         // Информационная кнопка
       } else if (data.startsWith("buy:")) {
         const slug = data.replace("buy:", "");
-
-        await handleBuy(
-          chatId,
-          oldMessageId,
-          telegramUser,
-          slug
-        );
+        await handleBuy(chatId, oldMessageId, telegramUser, slug);
       } else if (data.startsWith("cancel:")) {
         const purchaseId = data.replace("cancel:", "");
-
-        await cancelPurchase(
-          chatId,
-          oldMessageId,
-          telegramUser,
-          purchaseId
-        );
-      } else if (data === "my_orders") {
-        await sendMyOrders(
-          chatId,
-          oldMessageId,
-          telegramUser
-        );
+        await cancelPurchase(chatId, oldMessageId, telegramUser, purchaseId);
       }
 
       return Response.json({ ok: true });
