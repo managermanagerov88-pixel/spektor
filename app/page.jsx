@@ -2,25 +2,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 
 const courseSettings = {
-  p2p: {
-    subtitle: "ФИНАНСЫ И КРИПТОВАЛЮТА",
-    visual: "p2p"
-  },
-  chatting: {
-    subtitle: "COMMUNICATION",
-    visual: "chatting"
-  },
-  ubt: {
-    subtitle: "АРБИТРАЖ ТРАФИКА",
-    visual: "ubt"
-  },
-  goods: {
-    subtitle: "МЕЖДУНАРОДНАЯ ТОРГОВЛЯ",
-    visual: "goods"
-  }
+  p2p: { subtitle: "ФИНАНСЫ И КРИПТОВАЛЮТА", visual: "p2p" },
+  chatting: { subtitle: "COMMUNICATION", visual: "chatting" },
+  ubt: { subtitle: "АРБИТРАЖ ТРАФИКА", visual: "ubt" },
+  goods: { subtitle: "МЕЖДУНАРОДНАЯ ТОРГОВЛЯ", visual: "goods" }
+};
+
+const statusLabels = {
+  pending: "ОЖИДАЕТ ОПЛАТЫ",
+  cancelled: "ОТМЕНЕНА",
+  paid: "ОПЛАЧЕНА",
+  refunded: "ВОЗВРАТ"
 };
 
 export default function Home() {
@@ -31,6 +26,10 @@ export default function Home() {
   const [coursesStatus, setCoursesStatus] = useState("ЗАГРУЗКА КУРСОВ...");
   const [myCourses, setMyCourses] = useState([]);
   const [myCoursesStatus, setMyCoursesStatus] = useState("");
+  const [myPurchases, setMyPurchases] = useState([]);
+  const [purchasesStatus, setPurchasesStatus] = useState("");
+  const [cancellingId, setCancellingId] = useState(null);
+  const [cancelMessage, setCancelMessage] = useState("");
 
   useEffect(() => {
     const handleScroll = () => {
@@ -131,15 +130,7 @@ export default function Home() {
           body: JSON.stringify({ initData })
         });
 
-        let data;
-
-        try {
-          data = await response.json();
-        } catch {
-          throw new Error(
-            `СЕРВЕР ВЕРНУЛ НЕВЕРНЫЙ ОТВЕТ: ${response.status}`
-          );
-        }
+        const data = await response.json();
 
         if (!response.ok || !data.success || !data.user) {
           throw new Error(
@@ -162,74 +153,125 @@ export default function Home() {
 
     return () => {
       cancelled = true;
-
-      if (timer) {
-        clearTimeout(timer);
-      }
+      if (timer) clearTimeout(timer);
     };
   }, []);
 
-  // Загрузка оплаченных курсов пользователя
+  // Загрузка курсов и истории заявок
+  const loadMyPurchases = useCallback(async () => {
+    const initData = window.Telegram?.WebApp?.initData;
+
+    if (!initData) {
+      throw new Error("НЕ УДАЛОСЬ ПОЛУЧИТЬ ДАННЫЕ TELEGRAM");
+    }
+
+    const response = await fetch(
+      `/api/purchases?initData=${encodeURIComponent(initData)}`,
+      {
+        method: "GET",
+        cache: "no-store"
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || "НЕ УДАЛОСЬ ЗАГРУЗИТЬ ПОКУПКИ");
+    }
+
+    const loadedCourses = (data.courses || [])
+      .filter((course) => courseSettings[course.slug])
+      .map((course) => ({
+        ...course,
+        subtitle: courseSettings[course.slug].subtitle,
+        visual: courseSettings[course.slug].visual
+      }));
+
+    const loadedPurchases = (data.purchases || [])
+      .filter((purchase) => purchase.course)
+      .map((purchase) => ({
+        ...purchase,
+        subtitle: courseSettings[purchase.course.slug]?.subtitle || "",
+        visual: courseSettings[purchase.course.slug]?.visual || ""
+      }));
+
+    setMyCourses(loadedCourses);
+    setMyPurchases(loadedPurchases);
+  }, []);
+
   useEffect(() => {
     if (!user) return;
 
     let cancelled = false;
 
-    const loadMyCourses = async () => {
+    const load = async () => {
       setMyCoursesStatus("ЗАГРУЗКА ПОКУПОК...");
+      setPurchasesStatus("ЗАГРУЗКА ЗАЯВОК...");
 
       try {
-        const initData = window.Telegram?.WebApp?.initData;
-
-        if (!initData) {
-          throw new Error("НЕ УДАЛОСЬ ПОЛУЧИТЬ ДАННЫЕ TELEGRAM");
-        }
-
-        const response = await fetch(
-          `/api/purchases?initData=${encodeURIComponent(initData)}`,
-          {
-            method: "GET",
-            cache: "no-store"
-          }
-        );
-
-        const data = await response.json();
-
-        if (!response.ok || !data.success || !Array.isArray(data.courses)) {
-          throw new Error(data.error || "НЕ УДАЛОСЬ ЗАГРУЗИТЬ ПОКУПКИ");
-        }
-
-        const loaded = data.courses
-          .filter((course) => courseSettings[course.slug])
-          .map((course) => {
-            const settings = courseSettings[course.slug];
-
-            return {
-              ...course,
-              subtitle: settings.subtitle,
-              visual: settings.visual
-            };
-          });
+        await loadMyPurchases();
 
         if (!cancelled) {
-          setMyCourses(loaded);
           setMyCoursesStatus("");
+          setPurchasesStatus("");
         }
       } catch (error) {
-        console.error("My courses loading error:", error);
+        console.error("My purchases loading error:", error);
 
         if (!cancelled) {
           setMyCoursesStatus("НЕ УДАЛОСЬ ЗАГРУЗИТЬ ПОКУПКИ");
+          setPurchasesStatus("НЕ УДАЛОСЬ ЗАГРУЗИТЬ ЗАЯВКИ");
         }
       }
     };
 
-    loadMyCourses();
+    load();
 
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, loadMyPurchases]);
+
+  // Отмена ожидающей заявки
+  const cancelPurchase = async (purchaseId) => {
+    if (cancellingId) return;
+
+    setCancellingId(purchaseId);
+    setCancelMessage("");
+
+    try {
+      const initData = window.Telegram?.WebApp?.initData;
+
+      if (!initData) {
+        throw new Error("НЕ УДАЛОСЬ ПОЛУЧИТЬ ДАННЫЕ TELEGRAM");
+      }
+
+      const response = await fetch("/api/purchases/cancel", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          initData,
+          purchaseId
+        })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "НЕ УДАЛОСЬ ОТМЕНИТЬ ЗАЯВКУ");
+      }
+
+      await loadMyPurchases();
+      setCancelMessage("ЗАЯВКА УСПЕШНО ОТМЕНЕНА");
+    } catch (error) {
+      console.error("Purchase cancellation error:", error);
+      setCancelMessage(error.message || "ОШИБКА ОТМЕНЫ ЗАЯВКИ");
+    } finally {
+      setCancellingId(null);
+    }
+  };
 
   return (
     <main className="site">
@@ -266,7 +308,8 @@ export default function Home() {
           transition: opacity 0.15s linear;
         }
 
-        .header, .hero, .catalog, .my-courses-section, .footer {
+        .header, .hero, .catalog, .my-courses-section,
+        .my-purchases-section, .footer {
           position: relative;
           z-index: 1;
         }
@@ -335,26 +378,30 @@ export default function Home() {
           margin-top: 28px;
         }
 
-        .my-courses-section {
-          padding: 35px 7% 65px;
+        .my-courses-section,
+        .my-purchases-section {
+          padding: 35px 7% 55px;
           max-width: 1200px;
           margin: auto;
         }
 
-        .my-courses-label {
+        .my-courses-label,
+        .my-purchases-label {
           color: #c7ff4d;
           font-size: 11px;
           letter-spacing: 4px;
           margin-bottom: 16px;
         }
 
-        .my-courses-section h2 {
+        .my-courses-section h2,
+        .my-purchases-section h2 {
           font-size: clamp(30px, 5vw, 48px);
           margin: 0 0 30px;
           letter-spacing: -1.5px;
         }
 
-        .my-courses-empty {
+        .my-courses-empty,
+        .purchases-empty {
           border: 1px solid #292929;
           background: #101010;
           padding: 28px;
@@ -399,9 +446,7 @@ export default function Home() {
           object-fit: contain;
         }
 
-        .my-course-content {
-          padding: 23px;
-        }
+        .my-course-content { padding: 23px; }
 
         .my-course-category {
           color: #c7ff4d;
@@ -420,6 +465,76 @@ export default function Home() {
           color: #c7ff4d;
           font-size: 10px;
           letter-spacing: 2px;
+        }
+
+        .purchase-list {
+          display: grid;
+          gap: 12px;
+        }
+
+        .purchase-item {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 18px;
+          padding: 22px;
+          background: #101010;
+          border: 1px solid #292929;
+        }
+
+        .purchase-info { min-width: 0; }
+
+        .purchase-course {
+          font-size: 19px;
+          font-weight: 700;
+          margin-bottom: 9px;
+        }
+
+        .purchase-status {
+          color: #c7ff4d;
+          font-size: 9px;
+          letter-spacing: 1.5px;
+        }
+
+        .purchase-status.cancelled,
+        .purchase-status.refunded {
+          color: #777;
+        }
+
+        .purchase-amount {
+          color: #999;
+          font-size: 12px;
+          margin-top: 9px;
+        }
+
+        .cancel-button {
+          flex-shrink: 0;
+          padding: 12px 15px;
+          border: 1px solid #555;
+          background: transparent;
+          color: #ddd;
+          font-size: 9px;
+          letter-spacing: 1px;
+          cursor: pointer;
+          transition: .2s;
+        }
+
+        .cancel-button:hover {
+          border-color: #c7ff4d;
+          color: #c7ff4d;
+        }
+
+        .cancel-button:disabled {
+          opacity: .4;
+          cursor: default;
+        }
+
+        .cancel-message {
+          margin-top: 15px;
+          color: #c7ff4d;
+          font-size: 10px;
+          letter-spacing: 1px;
+          line-height: 1.6;
         }
 
         .catalog {
@@ -566,12 +681,8 @@ export default function Home() {
             height: 250px;
           }
 
-          .hero {
-            padding: 275px 7% 65px;
-          }
-
+          .hero { padding: 275px 7% 65px; }
           .hero h1 { letter-spacing: -3px; }
-
           .catalog { padding: 25px 7% 80px; }
 
           .grid,
@@ -582,8 +693,19 @@ export default function Home() {
 
           .card-content { padding: 22px; }
           .soon-section { padding: 24px; }
-          .my-courses-section { padding: 25px 7% 50px; }
+          .my-courses-section,
+          .my-purchases-section {
+            padding: 25px 7% 45px;
+          }
+
           .my-course-content { padding: 22px; }
+
+          .purchase-item {
+            align-items: flex-start;
+            flex-direction: column;
+          }
+
+          .cancel-button { width: 100%; }
         }
       `}</style>
 
@@ -623,51 +745,114 @@ export default function Home() {
       </section>
 
       {user && (
-        <section className="my-courses-section" id="my-courses">
-          <div className="my-courses-label">YOUR EDUCATION</div>
-          <h2>Мои курсы.</h2>
+        <>
+          <section className="my-courses-section" id="my-courses">
+            <div className="my-courses-label">YOUR EDUCATION</div>
+            <h2>Мои курсы.</h2>
 
-          {myCoursesStatus ? (
-            <div className="my-courses-empty">
-              {myCoursesStatus}
-            </div>
-          ) : myCourses.length === 0 ? (
-            <div className="my-courses-empty">
-              Здесь будут отображаться приобретённые курсы.
-              <br />
-              После подтверждения оплаты они появятся автоматически.
-            </div>
-          ) : (
-            <div className="my-courses-grid">
-              {myCourses.map((course) => (
-                <Link
-                  className="my-course-card"
-                  key={course.purchase_id || course.id}
-                  href={`/courses/${course.visual}`}
-                >
-                  <div className="my-course-cover">
-                    <img
-                      src={`/courses/${course.visual}.jpg`}
-                      alt={course.title}
-                    />
-                  </div>
-
-                  <div className="my-course-content">
-                    <div className="my-course-category">
-                      {course.subtitle}
+            {myCoursesStatus ? (
+              <div className="my-courses-empty">
+                {myCoursesStatus}
+              </div>
+            ) : myCourses.length === 0 ? (
+              <div className="my-courses-empty">
+                Здесь будут отображаться приобретённые курсы.
+                <br />
+                После подтверждения оплаты они появятся автоматически.
+              </div>
+            ) : (
+              <div className="my-courses-grid">
+                {myCourses.map((course) => (
+                  <Link
+                    className="my-course-card"
+                    key={course.purchase_id || course.id}
+                    href={`/courses/${course.visual}`}
+                  >
+                    <div className="my-course-cover">
+                      <img
+                        src={`/courses/${course.visual}.jpg`}
+                        alt={course.title}
+                      />
                     </div>
 
-                    <h3>{course.title}</h3>
+                    <div className="my-course-content">
+                      <div className="my-course-category">
+                        {course.subtitle}
+                      </div>
 
-                    <div className="my-course-access">
-                      ПЕРЕЙТИ К ОБУЧЕНИЮ
+                      <h3>{course.title}</h3>
+
+                      <div className="my-course-access">
+                        ПЕРЕЙТИ К ОБУЧЕНИЮ
+                      </div>
                     </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="my-purchases-section" id="my-purchases">
+            <div className="my-purchases-label">PURCHASE HISTORY</div>
+            <h2>Мои заявки.</h2>
+
+            {purchasesStatus ? (
+              <div className="purchases-empty">
+                {purchasesStatus}
+              </div>
+            ) : myPurchases.length === 0 ? (
+              <div className="purchases-empty">
+                Здесь будет отображаться история твоих заявок.
+              </div>
+            ) : (
+              <div className="purchase-list">
+                {myPurchases.map((purchase) => (
+                  <div className="purchase-item" key={purchase.id}>
+                    <div className="purchase-info">
+                      <div className="purchase-course">
+                        {purchase.course.title}
+                      </div>
+
+                      <div
+                        className={`purchase-status ${
+                          purchase.status === "cancelled" ||
+                          purchase.status === "refunded"
+                            ? "cancelled"
+                            : ""
+                        }`}
+                      >
+                        {statusLabels[purchase.status] ||
+                          purchase.status.toUpperCase()}
+                      </div>
+
+                      <div className="purchase-amount">
+                        {purchase.amount} 
+                      </div>
+                    </div>
+
+                    {purchase.status === "pending" && (
+                      <button
+                        className="cancel-button"
+                        onClick={() => cancelPurchase(purchase.id)}
+                        disabled={cancellingId !== null}
+                      >
+                        {cancellingId === purchase.id
+                          ? "ОТМЕНА..."
+                          : "ОТМЕНИТЬ ЗАЯВКУ"}
+                      </button>
+                    )}
                   </div>
-                </Link>
-              ))}
-            </div>
-          )}
-        </section>
+                ))}
+              </div>
+            )}
+
+            {cancelMessage && (
+              <div className="cancel-message">
+                {cancelMessage}
+              </div>
+            )}
+          </section>
+        </>
       )}
 
       <section className="catalog" id="courses">
