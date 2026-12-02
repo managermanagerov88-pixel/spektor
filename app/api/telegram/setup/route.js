@@ -30,7 +30,12 @@ export async function GET(request) {
         },
         body: JSON.stringify({
           url: "https://spektor.onrender.com/api/telegram/webhook",
-          secret_token: webhookSecret
+          secret_token: webhookSecret,
+          allowed_updates: [
+            "message",
+            "callback_query",
+            "chat_join_request"
+          ]
         })
       }
     );
