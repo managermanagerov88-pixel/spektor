@@ -75,7 +75,7 @@ const verifyTelegramUser = (initData, botToken) => {
 const getDatabaseUser = async (supabase, telegramUser) => {
   const { data, error } = await supabase
     .from("users")
-    .select("id")
+    .select("id, referred_by_partner_id")
     .eq("telegram_id", String(telegramUser.id))
     .maybeSingle();
 
@@ -280,15 +280,56 @@ export async function POST(request) {
       });
     }
 
+    // Получаем партнёра, по чьей ссылке пришёл пользователь
+    let directPartnerId = null;
+    let subpartnerId = null;
+
+    if (user.referred_by_partner_id) {
+      const { data: directPartner, error: partnerError } =
+        await supabase
+          .from("partners")
+          .select("id, referrer_partner_id, is_active")
+          .eq("id", user.referred_by_partner_id)
+          .maybeSingle();
+
+      if (partnerError) {
+        console.error("Partner lookup error:", partnerError);
+
+        return Response.json(
+          { error: "Could not verify referral partner" },
+          { status: 500 }
+        );
+      }
+
+      if (!directPartner || !directPartner.is_active) {
+        return Response.json(
+          { error: "Referral partner is not active or not found" },
+          { status: 409 }
+        );
+      }
+
+      directPartnerId = directPartner.id;
+      subpartnerId = directPartner.referrer_partner_id || null;
+    }
+
+    // Создаём покупку вместе с партнёрской атрибуцией
     const { data: purchase, error: purchaseError } = await supabase
       .from("purchases")
       .insert({
         user_id: user.id,
         course_id: course.id,
         amount: course.price,
-        status: "pending"
+        status: "pending",
+        direct_partner_id: directPartnerId,
+        subpartner_id: subpartnerId
       })
-      .select("id, amount, status")
+      .select(`
+        id,
+        amount,
+        status,
+        direct_partner_id,
+        subpartner_id
+      `)
       .single();
 
     if (purchaseError) {
