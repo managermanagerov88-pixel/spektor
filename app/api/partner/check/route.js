@@ -6,35 +6,32 @@ export async function GET() {
     const token = process.env.PARTNER_BOT_TOKEN;
 
     if (!token) {
-      return Response.json({
-        success: false,
-        stage: "render",
-        message: "PARTNER_BOT_TOKEN не найден в Render"
-      });
+      return Response.json({ success: false, error: "Token missing" });
     }
 
     const response = await fetch(
-      `https://api.telegram.org/bot${token}/getMe`,
-      { cache: "no-store" }
+      `https://api.telegram.org/bot${token}/setWebhook`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: "https://spektor.onrender.com/api/partner/webhook",
+          allowed_updates: ["message", "callback_query"]
+        }),
+        cache: "no-store"
+      }
     );
 
     const result = await response.json();
 
     return Response.json({
       success: result.ok === true,
-      http_status: response.status,
-      telegram_ok: result.ok,
-      bot_username: result.result?.username || null,
-      bot_id: result.result?.id || null,
-      error_code: result.error_code || null,
-      description: result.description || null
+      telegram: result
     });
-
   } catch (error) {
     return Response.json({
       success: false,
-      stage: "server",
-      message: error.message
+      error: error.message
     });
   }
 }
