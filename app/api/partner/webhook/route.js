@@ -17,7 +17,6 @@ const supabase = createClient(
 
 const BOT_TOKEN = process.env.PARTNER_BOT_TOKEN;
 const ADMIN_ID = "1125040535";
-
 const STORE_BOT = "spektor_store_bot";
 const PARTNER_BOT = "spektor_partners_bot";
 
@@ -33,9 +32,7 @@ async function telegram(method, body) {
 
   const result = await response.json();
 
-  if (!result.ok) {
-    console.error("Telegram API error:", result);
-  }
+  if (!result.ok) console.error("Telegram API error:", result);
 
   return result;
 }
@@ -55,6 +52,28 @@ async function answerCallback(callbackId) {
   return telegram("answerCallbackQuery", {
     callback_query_id: callbackId,
   });
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function money(value) {
+  return `${Number(value || 0).toFixed(2)} ₽`;
+}
+
+function statusName(status) {
+  const names = {
+    pending: "Ожидает оплаты",
+    paid: "Оплачен",
+    cancelled: "Отменён",
+    refunded: "Возвращён",
+  };
+
+  return names[status] || status || "Неизвестен";
 }
 
 async function getOrCreateUser(from) {
@@ -91,9 +110,7 @@ async function getPartner(userId) {
 async function registerPartner(userId, referralCode = null) {
   const existing = await getPartner(userId);
 
-  if (existing) {
-    return existing;
-  }
+  if (existing) return existing;
 
   let referrerPartnerId = null;
 
@@ -112,14 +129,12 @@ async function registerPartner(userId, referralCode = null) {
     }
   }
 
-  const code = randomBytes(6).toString("hex");
-
   const { data, error } = await supabase
     .from("partners")
     .insert({
       user_id: userId,
       referrer_partner_id: referrerPartnerId,
-      referral_code: code,
+      referral_code: randomBytes(6).toString("hex"),
     })
     .select("*")
     .single();
@@ -128,6 +143,8 @@ async function registerPartner(userId, referralCode = null) {
 
   return data;
 }
+
+// -------------------- ПАРТНЁРСКИЙ КАБИНЕТ --------------------
 
 async function showDashboard(chatId, partner) {
   const { count: directSales } = await supabase
@@ -141,34 +158,30 @@ async function showDashboard(chatId, partner) {
     .select("id", { count: "exact", head: true })
     .eq("referrer_partner_id", partner.id);
 
-  const { data: directCommissions } = await supabase
+  const { data: direct } = await supabase
     .from("partner_commissions")
     .select("direct_commission")
     .eq("direct_partner_id", partner.id)
     .eq("status", "accrued");
 
-  const { data: subCommissions } = await supabase
+  const { data: sub } = await supabase
     .from("partner_commissions")
     .select("subpartner_commission")
     .eq("subpartner_id", partner.id)
     .eq("status", "accrued");
 
-  const directBalance = (directCommissions || []).reduce(
-    (sum, item) => sum + Number(item.direct_commission || 0),
-    0
-  );
-
-  const subBalance = (subCommissions || []).reduce(
-    (sum, item) => sum + Number(item.subpartner_commission || 0),
-    0
-  );
-
-  const balance = directBalance + subBalance;
+  const balance =
+    (direct || []).reduce(
+      (sum, item) => sum + Number(item.direct_commission || 0), 0
+    ) +
+    (sub || []).reduce(
+      (sum, item) => sum + Number(item.subpartner_commission || 0), 0
+    );
 
   await sendMessage(
     chatId,
     `👤 <b>МОЙ КАБИНЕТ SPEKTOR</b>\n\n` +
-      `💰 Начислено к выплате: <b>${balance.toFixed(2)} ₽</b>\n` +
+      `💰 Начислено к выплате: <b>${money(balance)}</b>\n` +
       `🛒 Продаж: <b>${directSales || 0}</b>\n` +
       `👥 Приглашённых партнёров: <b>${teamCount || 0}</b>\n\n` +
       `Выбери нужный раздел:`,
@@ -177,9 +190,7 @@ async function showDashboard(chatId, partner) {
         { text: "🔗 Мои ссылки", callback_data: "links" },
         { text: "👥 Моя команда", callback_data: "team" },
       ],
-      [
-        { text: "💰 Мой баланс", callback_data: "balance" },
-      ],
+      [{ text: "💰 Мой баланс", callback_data: "balance" }],
     ]
   );
 }
@@ -194,10 +205,8 @@ async function showLinks(chatId, partner) {
   await sendMessage(
     chatId,
     `🔗 <b>ТВОИ ПАРТНЁРСКИЕ ССЫЛКИ</b>\n\n` +
-      `🛒 <b>Для покупателей:</b>\n` +
-      `<code>${buyerLink}</code>\n\n` +
-      `👥 <b>Для приглашения партнёров:</b>\n` +
-      `<code>${partnerLink}</code>\n\n` +
+      `🛒 <b>Для покупателей:</b>\n<code>${buyerLink}</code>\n\n` +
+      `👥 <b>Для партнёров:</b>\n<code>${partnerLink}</code>\n\n` +
       `Покупатели переходят в магазин по первой ссылке.\n` +
       `Новые партнёры регистрируются по второй.`,
     [[{ text: "Назад", callback_data: "dashboard" }]]
@@ -207,13 +216,13 @@ async function showLinks(chatId, partner) {
 async function showTeam(chatId, partner) {
   const { data, error } = await supabase
     .from("partners")
-    .select("id, user_id, referral_code, created_at")
+    .select("id, user_id, created_at")
     .eq("referrer_partner_id", partner.id)
     .order("created_at", { ascending: false });
 
   if (error) throw error;
 
-  if (!data || data.length === 0) {
+  if (!data?.length) {
     await sendMessage(
       chatId,
       "👥 Пока у тебя нет приглашённых партнёров.",
@@ -231,14 +240,11 @@ async function showTeam(chatId, partner) {
 
   if (usersError) throw usersError;
 
-  const lines = data.map((partnerItem, index) => {
-    const user = (users || []).find(
-      (item) => item.id === partnerItem.user_id
-    );
-
-    const name = user?.first_name || user?.username || "Партнёр";
-
-    return `${index + 1}. ${name}`;
+  const lines = data.map((item, index) => {
+    const user = (users || []).find((u) => u.id === item.user_id);
+    return `${index + 1}. ${escapeHtml(
+      user?.first_name || user?.username || "Партнёр"
+    )}`;
   });
 
   await sendMessage(
@@ -281,12 +287,204 @@ async function showBalance(chatId, partner) {
   await sendMessage(
     chatId,
     `💰 <b>МОЙ БАЛАНС</b>\n\n` +
-      `Ожидает выплаты: <b>${accrued.toFixed(2)} ₽</b>\n` +
-      `Уже выплачено: <b>${paid.toFixed(2)} ₽</b>\n` +
-      `Всего начислено: <b>${(accrued + paid).toFixed(2)} ₽</b>`,
+      `Ожидает выплаты: <b>${money(accrued)}</b>\n` +
+      `Уже выплачено: <b>${money(paid)}</b>\n` +
+      `Всего начислено: <b>${money(accrued + paid)}</b>`,
     [[{ text: "Назад", callback_data: "dashboard" }]]
   );
 }
+
+// -------------------- АДМИН-ПАНЕЛЬ --------------------
+
+async function showAdminMenu(chatId) {
+  await sendMessage(
+    chatId,
+    `🛠 <b>АДМИНИСТРАТОР SPEKTOR</b>\n\n` +
+      `Управление заказами и партнёрской системой.`,
+    [
+      [{ text: "📦 Все заказы", callback_data: "admin_orders_all" }],
+      [
+        { text: "🕒 Ожидают оплаты", callback_data: "admin_orders_pending" },
+        { text: "✅ Оплаченные", callback_data: "admin_orders_paid" },
+      ],
+      [{ text: "❌ Отменённые", callback_data: "admin_orders_cancelled" }],
+      [{ text: "👤 Мой партнёрский кабинет", callback_data: "dashboard" }],
+    ]
+  );
+}
+
+async function getOrderPeople(orders) {
+  const userIds = [...new Set(orders.map((o) => o.user_id).filter(Boolean))];
+  const courseIds = [...new Set(orders.map((o) => o.course_id).filter(Boolean))];
+  const partnerIds = [...new Set(
+    orders.flatMap((o) => [o.direct_partner_id, o.subpartner_id]).filter(Boolean)
+  )];
+
+  const [usersResult, coursesResult, partnersResult] = await Promise.all([
+    userIds.length
+      ? supabase.from("users").select("id, telegram_id, first_name, username").in("id", userIds)
+      : Promise.resolve({ data: [] }),
+    courseIds.length
+      ? supabase.from("courses").select("id, title, slug").in("id", courseIds)
+      : Promise.resolve({ data: [] }),
+    partnerIds.length
+      ? supabase.from("partners").select("id, user_id").in("id", partnerIds)
+      : Promise.resolve({ data: [] }),
+  ]);
+
+  if (usersResult.error) throw usersResult.error;
+  if (coursesResult.error) throw coursesResult.error;
+  if (partnersResult.error) throw partnersResult.error;
+
+  const partnerUserIds = (partnersResult.data || []).map((p) => p.user_id);
+
+  const partnerUsersResult = partnerUserIds.length
+    ? await supabase
+        .from("users")
+        .select("id, first_name, username")
+        .in("id", partnerUserIds)
+    : { data: [] };
+
+  if (partnerUsersResult.error) throw partnerUsersResult.error;
+
+  return {
+    users: usersResult.data || [],
+    courses: coursesResult.data || [],
+    partners: partnersResult.data || [],
+    partnerUsers: partnerUsersResult.data || [],
+  };
+}
+
+function getPersonName(user) {
+  if (!user) return "Не указан";
+
+  return user.first_name || (
+    user.username ? `@${user.username}` : "Без имени"
+  );
+}
+
+async function showAdminOrders(chatId, status = "all") {
+  let query = supabase
+    .from("purchases")
+    .select("id, user_id, course_id, amount, status, created_at, direct_partner_id, subpartner_id")
+    .order("created_at", { ascending: false })
+    .limit(10);
+
+  if (status !== "all") {
+    query = query.eq("status", status);
+  }
+
+  const { data: orders, error } = await query;
+
+  if (error) throw error;
+
+  const titles = {
+    all: "ВСЕ ЗАКАЗЫ",
+    pending: "ОЖИДАЮТ ОПЛАТЫ",
+    paid: "ОПЛАЧЕННЫЕ ЗАКАЗЫ",
+    cancelled: "ОТМЕНЁННЫЕ ЗАКАЗЫ",
+  };
+
+  if (!orders?.length) {
+    await sendMessage(
+      chatId,
+      `📦 <b>${titles[status]}</b>\n\nЗаказов в этой категории пока нет.`,
+      [[{ text: "Назад в админ-панель", callback_data: "admin_menu" }]]
+    );
+    return;
+  }
+
+  const people = await getOrderPeople(orders);
+
+  const buttons = orders.map((order) => {
+    const buyer = people.users.find((u) => u.id === order.user_id);
+    const course = people.courses.find((c) => c.id === order.course_id);
+    const label =
+      `#${order.id} · ${course?.title || "Курс"} · ${money(order.amount)}`;
+
+    return [{
+      text: label.slice(0, 60),
+      callback_data: `admin_order_${order.id}`,
+    }];
+  });
+
+  await sendMessage(
+    chatId,
+    `📦 <b>${titles[status]}</b>\n\n` +
+      `Показаны последние ${orders.length} заказов.\n` +
+      `Нажми на заказ, чтобы открыть подробности.`,
+    [
+      ...buttons,
+      [{ text: "Назад в админ-панель", callback_data: "admin_menu" }],
+    ]
+  );
+}
+
+async function showAdminOrder(chatId, orderId) {
+  const { data: order, error } = await supabase
+    .from("purchases")
+    .select("id, user_id, course_id, amount, status, created_at, direct_partner_id, subpartner_id")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  if (error) throw error;
+
+  if (!order) {
+    await sendMessage(chatId, "Заказ не найден.");
+    return;
+  }
+
+  const people = await getOrderPeople([order]);
+
+  const buyer = people.users.find((u) => u.id === order.user_id);
+  const course = people.courses.find((c) => c.id === order.course_id);
+
+  const sellerPartner = people.partners.find(
+    (p) => p.id === order.direct_partner_id
+  );
+
+  const inviterPartner = people.partners.find(
+    (p) => p.id === order.subpartner_id
+  );
+
+  const sellerUser = sellerPartner
+    ? people.partnerUsers.find((u) => u.id === sellerPartner.user_id)
+    : null;
+
+  const inviterUser = inviterPartner
+    ? people.partnerUsers.find((u) => u.id === inviterPartner.user_id)
+    : null;
+
+  const date = order.created_at
+    ? new Date(order.created_at).toLocaleString("ru-RU", {
+        timeZone: "Europe/Moscow",
+      })
+    : "Не указана";
+
+  const buyerName = getPersonName(buyer);
+  const sellerName = getPersonName(sellerUser);
+  const inviterName = getPersonName(inviterUser);
+
+  await sendMessage(
+    chatId,
+    `📄 <b>ЗАКАЗ #${order.id}</b>\n\n` +
+      `📚 Курс: <b>${escapeHtml(course?.title || "Не найден")}</b>\n` +
+      `💵 Сумма: <b>${money(order.amount)}</b>\n` +
+      `📌 Статус: <b>${escapeHtml(statusName(order.status))}</b>\n` +
+      `📅 Дата: <b>${escapeHtml(date)}</b>\n\n` +
+      `👤 <b>ПОКУПАТЕЛЬ</b>\n` +
+      `Имя: ${escapeHtml(buyerName)}\n` +
+      `Username: ${buyer?.username ? "@" + escapeHtml(buyer.username) : "Нет"}\n` +
+      `Telegram ID: <code>${buyer?.telegram_id || "Не указан"}</code>\n\n` +
+      `🤝 <b>ПАРТНЁРЫ</b>\n` +
+      `Продавец: ${escapeHtml(sellerName)}\n` +
+      `Пригласивший партнёра: ${escapeHtml(inviterName)}\n`,
+    [[{ text: "Назад к заказам", callback_data: "admin_orders_all" }],
+     [{ text: "В админ-панель", callback_data: "admin_menu" }]]
+  );
+}
+
+// -------------------- ОБРАБОТКА TELEGRAM --------------------
 
 async function handleStart(message) {
   const from = message.from;
@@ -302,13 +500,7 @@ async function handleStart(message) {
   const partner = await registerPartner(userId, referralCode);
 
   if (String(from.id) === ADMIN_ID) {
-    await sendMessage(
-      chatId,
-      `🛠 <b>ПАНЕЛЬ АДМИНИСТРАТОРА SPEKTOR</b>\n\n` +
-        `Партнёрская система подключена.\n` +
-        `Раздел управления заказами и выплатами будет добавлен следующим этапом.`,
-      [[{ text: "Мой партнёрский кабинет", callback_data: "dashboard" }]]
-    );
+    await showAdminMenu(chatId);
     return;
   }
 
@@ -333,10 +525,7 @@ async function handleMessage(message) {
   }
 
   if (text === "/admin" && String(message.from.id) === ADMIN_ID) {
-    await sendMessage(
-      chatId,
-      "🛠 Административный раздел будет подключён следующим этапом."
-    );
+    await showAdminMenu(chatId);
     return;
   }
 
@@ -351,8 +540,47 @@ async function handleCallback(callback) {
 
   const chatId = callback.message?.chat?.id;
   const telegramId = callback.from?.id;
+  const action = callback.data || "";
 
   if (!chatId || !telegramId) return;
+
+  // Административные действия доступны только владельцу.
+  if (String(telegramId) === ADMIN_ID) {
+    if (action === "admin_menu") {
+      await showAdminMenu(chatId);
+      return;
+    }
+
+    if (action === "admin_orders_all") {
+      await showAdminOrders(chatId, "all");
+      return;
+    }
+
+    if (action === "admin_orders_pending") {
+      await showAdminOrders(chatId, "pending");
+      return;
+    }
+
+    if (action === "admin_orders_paid") {
+      await showAdminOrders(chatId, "paid");
+      return;
+    }
+
+    if (action === "admin_orders_cancelled") {
+      await showAdminOrders(chatId, "cancelled");
+      return;
+    }
+
+    if (action.startsWith("admin_order_")) {
+      const orderId = Number(action.replace("admin_order_", ""));
+
+      if (Number.isInteger(orderId) && orderId > 0) {
+        await showAdminOrder(chatId, orderId);
+      }
+
+      return;
+    }
+  }
 
   const { data: user, error: userError } = await supabase
     .from("users")
@@ -374,7 +602,7 @@ async function handleCallback(callback) {
     return;
   }
 
-  switch (callback.data) {
+  switch (action) {
     case "dashboard":
       await showDashboard(chatId, partner);
       break;
@@ -395,8 +623,11 @@ async function handleCallback(callback) {
 
 export async function POST(request) {
   try {
-    if (!BOT_TOKEN || !process.env.NEXT_PUBLIC_SUPABASE_URL ||
-        !process.env.SUPABASE_SECRET_KEY) {
+    if (
+      !BOT_TOKEN ||
+      !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      !process.env.SUPABASE_SECRET_KEY
+    ) {
       console.error("Partner bot environment variables are missing.");
       return Response.json({ ok: false }, { status: 500 });
     }
