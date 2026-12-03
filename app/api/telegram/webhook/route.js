@@ -164,12 +164,13 @@ const isCourseComingSoon = (course, slug) => {
   );
 };
 
-const getOrCreateUser = async (telegramUser) => {
+// Создание пользователя и сохранение реферальной привязки
+const getOrCreateUser = async (telegramUser, referralCode = null) => {
   if (!telegramUser?.id) {
     throw new Error("Telegram user ID is missing");
   }
 
-  const { data, error } = await supabase
+  const { data: user, error } = await supabase
     .from("users")
     .upsert(
       {
@@ -179,7 +180,7 @@ const getOrCreateUser = async (telegramUser) => {
       },
       { onConflict: "telegram_id" }
     )
-    .select("id, telegram_id")
+    .select("id, telegram_id, referred_by_partner_id")
     .single();
 
   if (error) {
@@ -187,7 +188,34 @@ const getOrCreateUser = async (telegramUser) => {
     throw new Error("Не удалось определить пользователя");
   }
 
-  return data;
+  // Первоначальная партнёрская привязка не перезаписывается
+  if (referralCode && !user.referred_by_partner_id) {
+    const { data: partner, error: partnerError } = await supabase
+      .from("partners")
+      .select("id, user_id")
+      .eq("referral_code", referralCode)
+      .eq("is_active", true)
+      .maybeSingle();
+
+    if (partnerError) {
+      console.error("Referral partner lookup error:", partnerError);
+    } else if (
+      partner &&
+      Number(partner.user_id) !== Number(user.id)
+    ) {
+      const { error: referralError } = await supabase
+        .from("users")
+        .update({ referred_by_partner_id: partner.id })
+        .eq("id", user.id)
+        .is("referred_by_partner_id", null);
+
+      if (referralError) {
+        console.error("Referral save error:", referralError);
+      }
+    }
+  }
+
+  return user;
 };
 
 const hasPaidCourse = async (telegramId, courseSlug) => {
@@ -565,6 +593,7 @@ const sendCourse = async (chatId, oldMessageId, slug) => {
   });
 };
 
+// Создание покупки с фиксацией партнёра и субпартнёра
 const createPurchase = async (telegramUser, slug) => {
   const course = await getCourse(slug);
 
@@ -597,13 +626,48 @@ const createPurchase = async (telegramUser, slug) => {
     };
   }
 
+  const { data: currentUser, error: userError } = await supabase
+    .from("users")
+    .select("referred_by_partner_id")
+    .eq("id", user.id)
+    .single();
+
+  if (userError) {
+    console.error("Referral user lookup error:", userError);
+    throw new Error("Не удалось определить партнёра");
+  }
+
+  const directPartnerId =
+    currentUser.referred_by_partner_id || null;
+
+  let subpartnerId = null;
+
+  if (directPartnerId) {
+    const { data: directPartner, error: directPartnerError } =
+      await supabase
+        .from("partners")
+        .select("referrer_partner_id")
+        .eq("id", directPartnerId)
+        .maybeSingle();
+
+    if (directPartnerError) {
+      console.error("Subpartner lookup error:", directPartnerError);
+      throw new Error("Не удалось определить субпартнёра");
+    }
+
+    subpartnerId =
+      directPartner?.referrer_partner_id || null;
+  }
+
   const { data: purchase, error: purchaseError } = await supabase
     .from("purchases")
     .insert({
       user_id: user.id,
       course_id: course.id,
       amount: course.price,
-      status: "pending"
+      status: "pending",
+      direct_partner_id: directPartnerId,
+      subpartner_id: subpartnerId
     })
     .select("id, amount, status")
     .single();
@@ -947,12 +1011,33 @@ export async function POST(request) {
         return Response.json({ ok: true });
       }
 
-      if (
-        messageText === "/start" ||
-        messageText === "Меню" ||
-        messageText.startsWith("/start ")
-      ) {
+      // Старт и обработка партнёрской ссылки
+      if (messageText.startsWith("/start")) {
+        const parts = messageText.trim().split(/\s+/);
+        const startParameter = parts[1] || "";
+
+        const referralMatch = startParameter.match(
+          /^c_([a-zA-Z0-9]+)$/
+        );
+
+        const referralCode = referralMatch
+          ? referralMatch[1]
+          : null;
+
+        try {
+          await getOrCreateUser(telegramUser, referralCode);
+        } catch (error) {
+          console.error("Start user registration error:", error);
+        }
+
         await sendMainMenu(chatId);
+
+        return Response.json({ ok: true });
+      }
+
+      if (messageText === "Меню") {
+        await sendMainMenu(chatId);
+        return Response.json({ ok: true });
       }
 
       return Response.json({ ok: true });
