@@ -1,3 +1,4 @@
+
 import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "crypto";
 
@@ -334,16 +335,17 @@ async function showLinks(chatId, partner) {
   );
 }
 
+// Команда с подробной статистикой каждого приглашённого партнёра.
 async function showTeam(chatId, partner) {
-  const { data, error } = await supabase
+  const { data: team, error: teamError } = await supabase
     .from("partners")
     .select("id, user_id, created_at")
     .eq("referrer_partner_id", partner.id)
     .order("created_at", { ascending: false });
 
-  if (error) throw error;
+  if (teamError) throw teamError;
 
-  if (!data?.length) {
+  if (!team?.length) {
     await sendMessage(
       chatId,
       "👥 Пока у тебя нет приглашённых партнёров.",
@@ -352,7 +354,8 @@ async function showTeam(chatId, partner) {
     return;
   }
 
-  const userIds = data.map((item) => item.user_id);
+  const teamIds = team.map((item) => item.id);
+  const userIds = team.map((item) => item.user_id);
 
   const { data: users, error: usersError } = await supabase
     .from("users")
@@ -361,17 +364,91 @@ async function showTeam(chatId, partner) {
 
   if (usersError) throw usersError;
 
-  const lines = data.map((item, index) => {
-    const user = (users || []).find((u) => u.id === item.user_id);
+  // Реальные оплаченные прямые продажи участников команды.
+  const { data: purchases, error: purchasesError } = await supabase
+    .from("purchases")
+    .select("id, direct_partner_id")
+    .in("direct_partner_id", teamIds)
+    .eq("status", "paid")
+    .eq("is_test", false);
 
-    return `${index + 1}. ${escapeHtml(
-      getPersonName(user)
-    )}`;
+  if (purchasesError) throw purchasesError;
+
+  const purchaseIds = (purchases || []).map((item) => item.id);
+
+  // Начисления текущего партнёра от прямых участников команды.
+  let commissions = [];
+
+  if (purchaseIds.length) {
+    const { data, error } = await supabase
+      .from("partner_commissions")
+      .select("direct_partner_id, subpartner_commission, status")
+      .in("purchase_id", purchaseIds)
+      .eq("subpartner_id", partner.id);
+
+    if (error) throw error;
+
+    commissions = data || [];
+  }
+
+  // Количество партнёров, приглашённых каждым участником.
+  const { data: invitedPartners, error: invitedError } = await supabase
+    .from("partners")
+    .select("referrer_partner_id")
+    .in("referrer_partner_id", teamIds);
+
+  if (invitedError) throw invitedError;
+
+  const lines = team.map((item, index) => {
+    const user = (users || []).find(
+      (u) => u.id === item.user_id
+    );
+
+    const name = escapeHtml(getPersonName(user));
+
+    const directSales = (purchases || []).filter(
+      (p) => p.direct_partner_id === item.id
+    ).length;
+
+    const invitedCount = (invitedPartners || []).filter(
+      (p) => p.referrer_partner_id === item.id
+    ).length;
+
+    const childCommissions = commissions.filter(
+      (c) => c.direct_partner_id === item.id
+    );
+
+    const accrued = childCommissions
+      .filter((c) => c.status === "accrued")
+      .reduce(
+        (sum, c) => sum + Number(c.subpartner_commission || 0),
+        0
+      );
+
+    const paid = childCommissions
+      .filter((c) => c.status === "paid")
+      .reduce(
+        (sum, c) => sum + Number(c.subpartner_commission || 0),
+        0
+      );
+
+    const total = accrued + paid;
+
+    return (
+      `<b>${index + 1}. ${name}</b>\n` +
+      `   📦 Оплаченных прямых продаж: <b>${directSales}</b>\n` +
+      `   👥 Приглашённых партнёров: <b>${invitedCount}</b>\n` +
+      `   🤝 Твои начисления от него: <b>${money(total)}</b>\n` +
+      `   ⏳ К выплате: ${money(accrued)}\n` +
+      `   ✅ Выплачено: ${money(paid)}`
+    );
   });
 
   await sendMessage(
     chatId,
-    `👥 <b>МОЯ КОМАНДА</b>\n\n${lines.join("\n")}`,
+    `👥 <b>МОЯ КОМАНДА SPEKTOR</b>\n\n` +
+      `Всего приглашённых партнёров: <b>${team.length}</b>\n\n` +
+      lines.join("\n\n"),
     [[{ text: "Назад", callback_data: "dashboard" }]]
   );
 }
