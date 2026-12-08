@@ -1,4 +1,3 @@
-
 import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "crypto";
 
@@ -37,8 +36,36 @@ async function telegram(method, body) {
   return result;
 }
 
+// Удаляем предыдущее сообщение и сохраняем ID нового.
 async function sendMessage(chatId, text, keyboard = null) {
-  return telegram("sendMessage", {
+  const { data: previousMessage, error: previousError } = await supabase
+    .from("partner_bot_messages")
+    .select("message_id")
+    .eq("chat_id", chatId)
+    .maybeSingle();
+
+  if (previousError) {
+    console.error(
+      "Could not read previous partner bot message:",
+      previousError
+    );
+  }
+
+  if (previousMessage?.message_id) {
+    try {
+      await telegram("deleteMessage", {
+        chat_id: chatId,
+        message_id: previousMessage.message_id,
+      });
+    } catch (error) {
+      console.error(
+        "Could not delete previous partner bot message:",
+        error
+      );
+    }
+  }
+
+  const result = await telegram("sendMessage", {
     chat_id: chatId,
     text,
     parse_mode: "HTML",
@@ -46,6 +73,28 @@ async function sendMessage(chatId, text, keyboard = null) {
       ? { reply_markup: { inline_keyboard: keyboard } }
       : {}),
   });
+
+  if (result?.ok && result.result?.message_id) {
+    const { error: saveError } = await supabase
+      .from("partner_bot_messages")
+      .upsert(
+        {
+          chat_id: chatId,
+          message_id: result.result.message_id,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "chat_id" }
+      );
+
+    if (saveError) {
+      console.error(
+        "Could not save partner bot message:",
+        saveError
+      );
+    }
+  }
+
+  return result;
 }
 
 async function answerCallback(callbackId) {
