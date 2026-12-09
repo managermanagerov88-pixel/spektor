@@ -1,3 +1,4 @@
+
 import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "crypto";
 
@@ -18,6 +19,11 @@ const BOT_TOKEN = process.env.PARTNER_BOT_TOKEN;
 const ADMIN_ID = "1125040535";
 const STORE_BOT = "spektor_store_bot";
 const PARTNER_BOT = "spektor_partners_bot";
+const PARTNER_AVATAR_URL =
+  "https://spektor.onrender.com/spektor_partners.png";
+const SUPPORT_URL = "https://t.me/spektor_mng";
+
+// -------------------- TELEGRAM --------------------
 
 async function telegram(method, body) {
   const response = await fetch(
@@ -36,19 +42,15 @@ async function telegram(method, body) {
   return result;
 }
 
-// Удаляем предыдущее сообщение и сохраняем ID нового.
-async function sendMessage(chatId, text, keyboard = null) {
-  const { data: previousMessage, error: previousError } = await supabase
+async function deletePreviousMessage(chatId) {
+  const { data: previousMessage, error } = await supabase
     .from("partner_bot_messages")
     .select("message_id")
     .eq("chat_id", chatId)
     .maybeSingle();
 
-  if (previousError) {
-    console.error(
-      "Could not read previous partner bot message:",
-      previousError
-    );
+  if (error) {
+    console.error("Could not read previous message:", error);
   }
 
   if (previousMessage?.message_id) {
@@ -58,12 +60,31 @@ async function sendMessage(chatId, text, keyboard = null) {
         message_id: previousMessage.message_id,
       });
     } catch (error) {
-      console.error(
-        "Could not delete previous partner bot message:",
-        error
-      );
+      console.error("Could not delete previous message:", error);
     }
   }
+}
+
+async function saveMessageId(chatId, messageId) {
+  const { error } = await supabase
+    .from("partner_bot_messages")
+    .upsert(
+      {
+        chat_id: chatId,
+        message_id: messageId,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "chat_id" }
+    );
+
+  if (error) {
+    console.error("Could not save message ID:", error);
+  }
+}
+
+// Удаляем предыдущее сообщение и сохраняем ID нового.
+async function sendMessage(chatId, text, keyboard = null) {
+  await deletePreviousMessage(chatId);
 
   const result = await telegram("sendMessage", {
     chat_id: chatId,
@@ -75,23 +96,28 @@ async function sendMessage(chatId, text, keyboard = null) {
   });
 
   if (result?.ok && result.result?.message_id) {
-    const { error: saveError } = await supabase
-      .from("partner_bot_messages")
-      .upsert(
-        {
-          chat_id: chatId,
-          message_id: result.result.message_id,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "chat_id" }
-      );
+    await saveMessageId(chatId, result.result.message_id);
+  }
 
-    if (saveError) {
-      console.error(
-        "Could not save partner bot message:",
-        saveError
-      );
-    }
+  return result;
+}
+
+// Отправка аватарки с текстом и сохранением ID фото-сообщения.
+async function sendPhotoMessage(chatId, photo, caption, keyboard = null) {
+  await deletePreviousMessage(chatId);
+
+  const result = await telegram("sendPhoto", {
+    chat_id: chatId,
+    photo,
+    caption,
+    parse_mode: "HTML",
+    ...(keyboard
+      ? { reply_markup: { inline_keyboard: keyboard } }
+      : {}),
+  });
+
+  if (result?.ok && result.result?.message_id) {
+    await saveMessageId(chatId, result.result.message_id);
   }
 
   return result;
@@ -168,6 +194,113 @@ function formatDate(value) {
     timeZone: "Europe/Moscow",
   });
 }
+
+// -------------------- ПРИВЕТСТВИЕ И УСЛОВИЯ --------------------
+
+function getWelcomeKeyboard() {
+  return [
+    [
+      {
+        text: "Открыть кабинет",
+        callback_data: "dashboard",
+        style: "success",
+      },
+    ],
+    [
+      {
+        text: "Условия сотрудничества",
+        callback_data: "terms",
+      },
+    ],
+    [
+      {
+        text: "Поддержка",
+        url: SUPPORT_URL,
+      },
+    ],
+  ];
+}
+
+function getWelcomeText() {
+  return (
+    `<b>SPEKTOR PARTNERS</b> 💰\n\n` +
+    `Стань партнёром SPEKTOR\n` +
+    `Продвигай наши продукты, приглашай покупателей и развивай собственную команду\n\n` +
+    `<i>Все инструменты для сотрудничества собраны в одном месте</i>`
+  );
+}
+
+async function showWelcome(chatId, withPhoto = false) {
+  const text = getWelcomeText();
+  const keyboard = getWelcomeKeyboard();
+
+  if (withPhoto) {
+    const result = await sendPhotoMessage(
+      chatId,
+      PARTNER_AVATAR_URL,
+      text,
+      keyboard
+    );
+
+    // Если Telegram не смог загрузить изображение,
+    // отправляем приветствие обычным сообщением.
+    if (!result?.ok) {
+      await sendMessage(chatId, text, keyboard);
+    }
+
+    return;
+  }
+
+  await sendMessage(chatId, text, keyboard);
+}
+
+async function showTerms(chatId) {
+  const text =
+    `<b>УСЛОВИЯ СОТРУДНИЧЕСТВА SPEKTOR</b>\n\n` +
+
+    `<b>1. Как работает партнёрская программа</b>\n` +
+    `Ты получаешь персональную ссылку для покупателей. ` +
+    `Когда человек переходит по ней и совершает покупку, продажа закрепляется за тобой\n\n` +
+
+    `<b>2. Комиссия с прямых продаж</b>\n` +
+    `Размер комиссии зависит от количества твоих реальных оплаченных продаж:\n\n` +
+    `• 1–5 продаж — <b>25%</b>\n` +
+    `• 6–20 продаж — <b>35%</b>\n` +
+    `• 21–35 продаж — <b>40%</b>\n` +
+    `• 36 и более — <b>45%</b>\n\n` +
+
+    `Процент рассчитывается от партнёрской базы SPEKTOR, которая составляет <b>90% стоимости курса</b>\n\n` +
+
+    `<b>3. Дополнительный доход от команды</b>\n` +
+    `Ты можешь приглашать других партнёров по своей персональной ссылке\n\n` +
+    `Если приглашённый тобой партнёр совершает продажи, тебе начисляется дополнительная комиссия — <b>10% от партнёрской базы SPEKTOR</b> по этим продажам\n\n` +
+
+    `<b>4. Важное правило по комиссиям</b>\n` +
+    `Комиссия прямого партнёра не уменьшается из-за наличия пригласившего его партнёра\n\n` +
+    `Прямой партнёр получает свою комиссию по установленной ставке, а пригласивший его партнёр дополнительно получает 10% от партнёрской базы SPEKTOR\n\n` +
+
+    `<b>5. Когда учитывается продажа</b>\n` +
+    `В статистику и расчёт уровня комиссии попадают только реальные оплаченные покупки. Тестовые и неоплаченные заказы не учитываются\n\n` +
+
+    `<b>6. Начисления и выплаты</b>\n` +
+    `Начисления отображаются в личном кабинете. Порядок и сроки выплат будут опубликованы отдельно\n\n` +
+
+    `<b>7. Персональные ссылки</b>\n` +
+    `Используй ссылку для покупателей, чтобы привлекать клиентов, и отдельную ссылку для приглашения новых партнёров\n\n` +
+
+    `<i>Участие в партнёрской программе не гарантирует определённое количество продаж или дохода. Результат зависит от привлечения покупателей и фактических оплат</i>`;
+
+  await sendMessage(
+    chatId,
+    text,
+    [
+      [{ text: "Открыть кабинет", callback_data: "dashboard", style: "success" }],
+      [{ text: "Назад", callback_data: "welcome" }],
+    ]
+  );
+}
+
+// -------------------- ПОЛЬЗОВАТЕЛИ И ПАРТНЁРЫ --------------------
 
 async function getOrCreateUser(from) {
   const { data, error } = await supabase
@@ -328,13 +461,12 @@ async function showLinks(chatId, partner) {
     `🔗 <b>ТВОИ ПАРТНЁРСКИЕ ССЫЛКИ</b>\n\n` +
       `🛒 <b>Для покупателей:</b>\n<code>${buyerLink}</code>\n\n` +
       `👥 <b>Для партнёров:</b>\n<code>${partnerLink}</code>\n\n` +
-      `Покупатели переходят в магазин по первой ссылке.\n` +
-      `Новые партнёры регистрируются по второй.`,
+      `Покупатели переходят в магазин по первой ссылке\n` +
+      `Новые партнёры регистрируются по второй`,
     [[{ text: "Назад", callback_data: "dashboard" }]]
   );
 }
 
-// Загружает реальные продажи и начисления партнёра.
 async function getTeamMemberStats(ownerPartner, memberPartner) {
   const { data: purchases, error: purchasesError } = await supabase
     .from("purchases")
@@ -377,8 +509,7 @@ async function getTeamMemberStats(ownerPartner, memberPartner) {
   );
 
   const ownDirectRows = commissions.filter(
-    (item) =>
-      item.direct_partner_id === memberPartner.id
+    (item) => item.direct_partner_id === memberPartner.id
   );
 
   const ownerSubRows = commissions.filter(
@@ -431,8 +562,6 @@ async function getTeamMemberStats(ownerPartner, memberPartner) {
   };
 }
 
-// Список партнёров. targetPartner — владелец отображаемого списка.
-// backPartnerId — ID партнёра, к карточке которого можно вернуться.
 async function showTeam(chatId, targetPartner, backPartnerId = null) {
   const { data: team, error: teamError } = await supabase
     .from("partners")
@@ -450,7 +579,7 @@ async function showTeam(chatId, targetPartner, backPartnerId = null) {
     await sendMessage(
       chatId,
       `👥 <b>КОМАНДА SPEKTOR</b>\n\n` +
-        `У этого партнёра пока нет приглашённых участников.`,
+        `У этого партнёра пока нет приглашённых участников`,
       [[{ text: "Назад", callback_data: backAction }]]
     );
     return;
@@ -490,7 +619,6 @@ async function showTeam(chatId, targetPartner, backPartnerId = null) {
   );
 }
 
-// Карточка участника команды.
 async function showTeamMember(
   chatId,
   ownerPartner,
@@ -536,19 +664,16 @@ async function showTeamMember(
       `<b>${name}</b>\n` +
       `Username: ${username}\n` +
       `ID партнёра: <code>${memberPartner.id}</code>\n\n` +
-
       `📊 <b>ЕГО СТАТИСТИКА</b>\n` +
       `Оплаченных прямых продаж: <b>${stats.directSales}</b>\n` +
       `Приглашённых партнёров: <b>${stats.invitedCount}</b>\n` +
       `Оборот прямых продаж: <b>${money(stats.turnover)}</b>\n` +
       `Текущая ставка: <b>${stats.level.label}</b>\n` +
       `${getProgressText(stats.directSales, stats.level)}\n\n` +
-
       `💵 <b>ЕГО НАЧИСЛЕНИЯ</b>\n` +
       `Всего начислено: <b>${money(ownTotal)}</b>\n` +
       `Ожидает выплаты: <b>${money(stats.ownAccrued)}</b>\n` +
       `Выплачено: <b>${money(stats.ownPaid)}</b>\n\n` +
-
       `🤝 <b>ТВОИ НАЧИСЛЕНИЯ ОТ НЕГО</b>\n` +
       `Всего: <b>${money(ownerTotal)}</b>\n` +
       `Ожидает выплаты: <b>${money(stats.ownerAccrued)}</b>\n` +
@@ -834,7 +959,7 @@ async function showAdminPartners(chatId) {
     chatId,
     `👥 <b>ПАРТНЁРЫ SPEKTOR</b>\n\n` +
       `Всего партнёров: <b>${partners.length}</b>\n` +
-      `Показаны первые ${Math.min(sorted.length, 40)} по количеству продаж.\n\n` +
+      `Показаны первые ${Math.min(sorted.length, 40)} по количеству продаж\n\n` +
       `Выбери партнёра для подробной статистики:`,
     [
       ...buttons,
@@ -923,7 +1048,7 @@ async function showAdminPartnerHistory(chatId, partnerId) {
   if (!directPurchases.length) {
     await sendMessage(
       chatId,
-      `📜 <b>ИСТОРИЯ ПРОДАЖ</b>\n\nУ партнёра пока нет реальных оплаченных прямых продаж.`,
+      `📜 <b>ИСТОРИЯ ПРОДАЖ</b>\n\nУ партнёра пока нет реальных оплаченных прямых продаж`,
       [[{ text: "Назад к партнёру", callback_data: `admin_partner_${partnerId}` }]]
     );
     return;
@@ -969,7 +1094,7 @@ async function showAdminMenu(chatId) {
   await sendMessage(
     chatId,
     `🛠 <b>АДМИНИСТРАТОР SPEKTOR</b>\n\n` +
-      `Управление магазином и партнёрской системой.`,
+      `Управление магазином и партнёрской системой`,
     [
       [{ text: "📊 Общая статистика", callback_data: "admin_stats" }],
       [{ text: "👥 Статистика партнёров", callback_data: "admin_partners" }],
@@ -1050,7 +1175,7 @@ async function showAdminOrders(chatId, status = "all") {
   if (!orders?.length) {
     await sendMessage(
       chatId,
-      `📦 <b>${titles[status]}</b>\n\nЗаказов в этой категории пока нет.`,
+      `📦 <b>${titles[status]}</b>\n\nЗаказов в этой категории пока нет`,
       [[{ text: "Назад в админ-панель", callback_data: "admin_menu" }]]
     );
     return;
@@ -1073,9 +1198,9 @@ async function showAdminOrders(chatId, status = "all") {
   await sendMessage(
     chatId,
     `📦 <b>${titles[status]}</b>\n\n` +
-      `Показаны последние ${orders.length} заказов.\n` +
-      `Тестовые заказы помечены отдельно.\n` +
-      `Нажми на заказ, чтобы открыть подробности.`,
+      `Показаны последние ${orders.length} заказов\n` +
+      `Тестовые заказы помечены отдельно\n` +
+      `Нажми на заказ, чтобы открыть подробности`,
     [
       ...buttons,
       [{ text: "Назад в админ-панель", callback_data: "admin_menu" }],
@@ -1164,13 +1289,7 @@ async function handleStart(message) {
     return;
   }
 
-  await sendMessage(
-    chatId,
-    `👋 <b>ДОБРО ПОЖАЛОВАТЬ В SPEKTOR PARTNERS</b>\n\n` +
-      `Твой партнёрский кабинет создан.\n` +
-      `Здесь ты сможешь получать ссылки, приглашать покупателей и партнёров, а также отслеживать начисления.`,
-    [[{ text: "Открыть мой кабинет", callback_data: "dashboard" }]]
-  );
+  await showWelcome(chatId, true);
 }
 
 async function handleMessage(message) {
@@ -1292,6 +1411,18 @@ async function handleCallback(callback) {
     return;
   }
 
+  // Кнопка условий сотрудничества.
+  if (action === "terms") {
+    await showTerms(chatId);
+    return;
+  }
+
+  // Возврат к приветственному сообщению.
+  if (action === "welcome") {
+    await showWelcome(chatId, false);
+    return;
+  }
+
   // Открытие списка команды самого пользователя.
   if (action === "team") {
     await showTeam(chatId, partner);
@@ -1312,7 +1443,6 @@ async function handleCallback(callback) {
       return;
     }
 
-    // Разрешаем возврат только к непосредственному участнику своей команды.
     const { data: parent, error: parentError } = await supabase
       .from("partners")
       .select("id, user_id, referrer_partner_id, is_active")
@@ -1359,7 +1489,6 @@ async function handleCallback(callback) {
   }
 
   // Открытие карточки участника.
-  // Формат callback: team_member_PARENT_ID_MEMBER_ID
   if (action.startsWith("team_member_")) {
     const ids = action.replace("team_member_", "").split("_");
     const parentId = Number(ids[0]);
@@ -1380,8 +1509,6 @@ async function handleCallback(callback) {
     if (parentId === partner.id) {
       parentPartner = partner;
     } else {
-      // Для второго уровня родитель карточки должен быть
-      // непосредственным участником команды пользователя.
       const { data: parent, error: parentError } = await supabase
         .from("partners")
         .select("id, user_id, referrer_partner_id, is_active")
@@ -1399,8 +1526,6 @@ async function handleCallback(callback) {
       parentPartner = parent;
     }
 
-    // Проверяем, что выбранный партнёр действительно приглашён
-    // тем родителем, чей список сейчас открыт.
     const { data: member, error: memberError } = await supabase
       .from("partners")
       .select("id, user_id, referrer_partner_id, is_active, created_at")
@@ -1438,6 +1563,8 @@ async function handleCallback(callback) {
       break;
   }
 }
+
+// -------------------- WEBHOOK --------------------
 
 export async function POST(request) {
   try {
