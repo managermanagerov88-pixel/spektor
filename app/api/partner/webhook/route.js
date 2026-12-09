@@ -82,7 +82,6 @@ async function saveMessageId(chatId, messageId) {
   }
 }
 
-// Удаляем предыдущее сообщение и сохраняем ID нового.
 async function sendMessage(chatId, text, keyboard = null) {
   await deletePreviousMessage(chatId);
 
@@ -102,7 +101,6 @@ async function sendMessage(chatId, text, keyboard = null) {
   return result;
 }
 
-// Отправка аватарки с текстом и сохранением ID фото-сообщения.
 async function sendPhotoMessage(chatId, photo, caption, keyboard = null) {
   await deletePreviousMessage(chatId);
 
@@ -242,8 +240,6 @@ async function showWelcome(chatId, withPhoto = false) {
       keyboard
     );
 
-    // Если Telegram не смог загрузить изображение,
-    // отправляем приветствие обычным сообщением.
     if (!result?.ok) {
       await sendMessage(chatId, text, keyboard);
     }
@@ -445,6 +441,8 @@ async function showDashboard(chatId, partner) {
         { text: "👥 Моя команда", callback_data: "team" },
       ],
       [{ text: "💰 Мой баланс", callback_data: "balance" }],
+      [{ text: "Условия сотрудничества", callback_data: "terms" }],
+      [{ text: "Поддержка", url: SUPPORT_URL }],
     ]
   );
 }
@@ -1411,25 +1409,21 @@ async function handleCallback(callback) {
     return;
   }
 
-  // Кнопка условий сотрудничества.
   if (action === "terms") {
     await showTerms(chatId);
     return;
   }
 
-  // Возврат к приветственному сообщению.
   if (action === "welcome") {
     await showWelcome(chatId, false);
     return;
   }
 
-  // Открытие списка команды самого пользователя.
   if (action === "team") {
     await showTeam(chatId, partner);
     return;
   }
 
-  // Возврат к списку команды выбранного партнёра.
   if (action.startsWith("team_back_")) {
     const parentId = Number(action.replace("team_back_", ""));
 
@@ -1461,7 +1455,6 @@ async function handleCallback(callback) {
     return;
   }
 
-  // Открытие списка приглашённых выбранным участником партнёров.
   if (action.startsWith("team_children_")) {
     const memberId = Number(action.replace("team_children_", ""));
 
@@ -1488,7 +1481,6 @@ async function handleCallback(callback) {
     return;
   }
 
-  // Открытие карточки участника.
   if (action.startsWith("team_member_")) {
     const ids = action.replace("team_member_", "").split("_");
     const parentId = Number(ids[0]);
