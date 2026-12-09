@@ -149,6 +149,15 @@ function statusName(status) {
   return names[status] || status || "Неизвестен";
 }
 
+function commissionStatusName(status) {
+  const names = {
+    accrued: "⏳ Ожидает выплаты",
+    paid: "✅ Выплачено",
+  };
+
+  return names[status] || status || "Неизвестен";
+}
+
 function getCommissionLevel(sales) {
   if (sales <= 5) {
     return { rate: 25, next: 6, label: "25%" };
@@ -732,7 +741,213 @@ async function showBalance(chatId, partner) {
       `📈 Всего начислено: <b>${money(accrued + paid)}</b>\n\n` +
       `💵 От прямых продаж: <b>${money(directTotal)}</b>\n` +
       `🤝 От субпартнёров: <b>${money(subTotal)}</b>`,
-    [[{ text: "Назад", callback_data: "dashboard" }]]
+    [
+      [{ text: "📜 История начислений", callback_data: "commission_history" }],
+      [{ text: "Назад", callback_data: "dashboard" }],
+    ]
+  );
+}
+
+// -------------------- ИСТОРИЯ НАЧИСЛЕНИЙ ПАРТНЁРА --------------------
+
+async function showCommissionHistory(chatId, partner) {
+  const [directResult, subResult] = await Promise.all([
+    supabase
+      .from("partner_commissions")
+      .select("purchase_id, direct_commission, status, direct_partner_id")
+      .eq("direct_partner_id", partner.id),
+
+    supabase
+      .from("partner_commissions")
+      .select("purchase_id, subpartner_commission, status, direct_partner_id")
+      .eq("subpartner_id", partner.id),
+  ]);
+
+  if (directResult.error) throw directResult.error;
+  if (subResult.error) throw subResult.error;
+
+  const entries = [
+    ...(directResult.data || [])
+      .filter((item) => Number(item.direct_commission || 0) > 0)
+      .map((item) => ({
+        purchaseId: item.purchase_id,
+        amount: Number(item.direct_commission || 0),
+        status: item.status,
+        type: "direct",
+        sellerPartnerId: item.direct_partner_id,
+      })),
+
+    ...(subResult.data || [])
+      .filter((item) => Number(item.subpartner_commission || 0) > 0)
+      .map((item) => ({
+        purchaseId: item.purchase_id,
+        amount: Number(item.subpartner_commission || 0),
+        status: item.status,
+        type: "sub",
+        sellerPartnerId: item.direct_partner_id,
+      })),
+  ];
+
+  if (!entries.length) {
+    await sendMessage(
+      chatId,
+      `📜 <b>ИСТОРИЯ НАЧИСЛЕНИЙ</b>\n\n` +
+        `Пока начислений нет. Здесь будут отображаться твои доходы от личных продаж и команды.`,
+      [
+        [{ text: "Назад к балансу", callback_data: "balance" }],
+        [{ text: "В кабинет", callback_data: "dashboard" }],
+      ]
+    );
+    return;
+  }
+
+  const purchaseIds = [
+    ...new Set(entries.map((item) => item.purchaseId).filter(Boolean)),
+  ];
+
+  const sellerPartnerIds = [
+    ...new Set(
+      entries
+        .filter((item) => item.type === "sub")
+        .map((item) => item.sellerPartnerId)
+        .filter(Boolean)
+    ),
+  ];
+
+  const [purchasesResult, partnersResult] = await Promise.all([
+    supabase
+      .from("purchases")
+      .select("id, course_id, amount, created_at, status, is_test")
+      .in("id", purchaseIds),
+
+    sellerPartnerIds.length
+      ? supabase
+          .from("partners")
+          .select("id, user_id")
+          .in("id", sellerPartnerIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  if (purchasesResult.error) throw purchasesResult.error;
+  if (partnersResult.error) throw partnersResult.error;
+
+  const purchases = (purchasesResult.data || []).filter(
+    (purchase) =>
+      purchase.status === "paid" && purchase.is_test === false
+  );
+
+  const validPurchaseIds = new Set(
+    purchases.map((purchase) => String(purchase.id))
+  );
+
+  const visibleEntries = entries
+    .filter((item) => validPurchaseIds.has(String(item.purchaseId)))
+    .sort((a, b) => {
+      const purchaseA = purchases.find(
+        (item) => String(item.id) === String(a.purchaseId)
+      );
+      const purchaseB = purchases.find(
+        (item) => String(item.id) === String(b.purchaseId)
+      );
+
+      return (
+        new Date(purchaseB?.created_at || 0).getTime() -
+        new Date(purchaseA?.created_at || 0).getTime()
+      );
+    })
+    .slice(0, 10);
+
+  if (!visibleEntries.length) {
+    await sendMessage(
+      chatId,
+      `📜 <b>ИСТОРИЯ НАЧИСЛЕНИЙ</b>\n\n` +
+        `Подходящих реальных оплаченных продаж пока нет.`,
+      [
+        [{ text: "Назад к балансу", callback_data: "balance" }],
+        [{ text: "В кабинет", callback_data: "dashboard" }],
+      ]
+    );
+    return;
+  }
+
+  const courseIds = [
+    ...new Set(
+      purchases
+        .filter((purchase) =>
+          visibleEntries.some(
+            (entry) => String(entry.purchaseId) === String(purchase.id)
+          )
+        )
+        .map((purchase) => purchase.course_id)
+        .filter(Boolean)
+    ),
+  ];
+
+  const { data: courses, error: coursesError } = courseIds.length
+    ? await supabase
+        .from("courses")
+        .select("id, title")
+        .in("id", courseIds)
+    : { data: [], error: null };
+
+  if (coursesError) throw coursesError;
+
+  const sellerUserIds = [
+    ...new Set((partnersResult.data || []).map((item) => item.user_id)),
+  ];
+
+  const { data: sellerUsers, error: sellerUsersError } = sellerUserIds.length
+    ? await supabase
+        .from("users")
+        .select("id, first_name, username")
+        .in("id", sellerUserIds)
+    : { data: [], error: null };
+
+  if (sellerUsersError) throw sellerUsersError;
+
+  const lines = visibleEntries.map((entry) => {
+    const purchase = purchases.find(
+      (item) => String(item.id) === String(entry.purchaseId)
+    );
+
+    const course = (courses || []).find(
+      (item) => item.id === purchase?.course_id
+    );
+
+    let source = "Личная продажа";
+
+    if (entry.type === "sub") {
+      const sellerPartner = (partnersResult.data || []).find(
+        (item) => item.id === entry.sellerPartnerId
+      );
+
+      const sellerUser = (sellerUsers || []).find(
+        (item) => item.id === sellerPartner?.user_id
+      );
+
+      source = `Партнёр команды: ${escapeHtml(getPersonName(sellerUser))}`;
+    }
+
+    return (
+      `📦 <b>Заказ #${escapeHtml(entry.purchaseId)}</b>\n` +
+      `Источник: ${source}\n` +
+      `Курс: ${escapeHtml(course?.title || "Не найден")}\n` +
+      `Стоимость покупки: <b>${money(purchase?.amount)}</b>\n` +
+      `Твоё начисление: <b>${money(entry.amount)}</b>\n` +
+      `Статус: ${commissionStatusName(entry.status)}\n` +
+      `Дата: ${escapeHtml(formatDate(purchase?.created_at))}`
+    );
+  });
+
+  await sendMessage(
+    chatId,
+    `📜 <b>ИСТОРИЯ НАЧИСЛЕНИЙ</b>\n\n` +
+      `Показаны последние ${visibleEntries.length} начислений.\n\n` +
+      lines.join("\n\n"),
+    [
+      [{ text: "Назад к балансу", callback_data: "balance" }],
+      [{ text: "В кабинет", callback_data: "dashboard" }],
+    ]
   );
 }
 
@@ -1570,6 +1785,10 @@ async function handleCallback(callback) {
 
     case "balance":
       await showBalance(chatId, partner);
+      break;
+
+    case "commission_history":
+      await showCommissionHistory(chatId, partner);
       break;
   }
 }
