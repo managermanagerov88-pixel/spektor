@@ -207,7 +207,7 @@ function getWelcomeKeyboard() {
     [
       {
         text: "Условия сотрудничества",
-        callback_data: "terms",
+        callback_data: "terms_welcome",
       },
     ],
     [
@@ -250,7 +250,7 @@ async function showWelcome(chatId, withPhoto = false) {
   await sendMessage(chatId, text, keyboard);
 }
 
-async function showTerms(chatId) {
+async function showTerms(chatId, backAction = "welcome") {
   const text =
     `<b>УСЛОВИЯ СОТРУДНИЧЕСТВА SPEKTOR</b>\n\n` +
 
@@ -291,7 +291,7 @@ async function showTerms(chatId) {
     text,
     [
       [{ text: "Открыть кабинет", callback_data: "dashboard", style: "success" }],
-      [{ text: "Назад", callback_data: "welcome" }],
+      [{ text: "Назад", callback_data: backAction }],
     ]
   );
 }
@@ -441,7 +441,7 @@ async function showDashboard(chatId, partner) {
         { text: "👥 Моя команда", callback_data: "team" },
       ],
       [{ text: "💰 Мой баланс", callback_data: "balance" }],
-      [{ text: "Условия сотрудничества", callback_data: "terms" }],
+      [{ text: "Условия сотрудничества", callback_data: "terms_dashboard" }],
       [{ text: "Поддержка", url: SUPPORT_URL }],
     ]
   );
@@ -1409,8 +1409,19 @@ async function handleCallback(callback) {
     return;
   }
 
+  if (action === "terms_dashboard") {
+    await showTerms(chatId, "dashboard");
+    return;
+  }
+
+  if (action === "terms_welcome") {
+    await showTerms(chatId, "welcome");
+    return;
+  }
+
+  // Совместимость со старыми кнопками условий.
   if (action === "terms") {
-    await showTerms(chatId);
+    await showTerms(chatId, "welcome");
     return;
   }
 
