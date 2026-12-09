@@ -7,6 +7,7 @@ const supabase = createClient(
 );
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+const PARTNER_BOT_TOKEN = process.env.PARTNER_BOT_TOKEN;
 const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET;
 
 // Только этот Telegram ID может подтверждать оплату
@@ -62,6 +63,46 @@ const telegram = async (method, body) => {
   return result;
 };
 
+// Отправка уведомлений через партнёрского бота
+const sendPartnerNotification = async (telegramId, text) => {
+  if (!PARTNER_BOT_TOKEN) {
+    console.error("PARTNER_BOT_TOKEN is missing. Notification skipped.");
+    return false;
+  }
+
+  if (!telegramId) return false;
+
+  try {
+    const response = await fetch(
+      `https://api.telegram.org/bot${PARTNER_BOT_TOKEN}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: telegramId,
+          text,
+          parse_mode: "HTML"
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!result.ok) {
+      console.error(
+        `Partner notification error for ${telegramId}:`,
+        result
+      );
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    console.error("Partner notification request failed:", error);
+    return false;
+  }
+};
+
 const escapeHTML = (value = "") =>
   String(value)
     .replace(/&/g, "&amp;")
@@ -78,6 +119,176 @@ const formatRubles = (value) => {
       maximumFractionDigits: 2
     }).format(amount) + " ₽"
   );
+};
+
+const formatCommission = (value) => {
+  const amount = Number(value);
+
+  if (Number.isFinite(amount)) {
+    return formatRubles(amount);
+  }
+
+  return escapeHTML(value ?? "0");
+};
+
+// Получение информации о партнёре для уведомлений
+const getPartnerNotificationInfo = async (partnerId) => {
+  if (!partnerId) return null;
+
+  const { data: partner, error: partnerError } = await supabase
+    .from("partners")
+    .select("id, user_id")
+    .eq("id", partnerId)
+    .maybeSingle();
+
+  if (partnerError) {
+    console.error("Notification partner lookup error:", partnerError);
+    return null;
+  }
+
+  if (!partner) return null;
+
+  const { data: user, error: userError } = await supabase
+    .from("users")
+    .select("telegram_id, first_name, username")
+    .eq("id", partner.user_id)
+    .maybeSingle();
+
+  if (userError) {
+    console.error("Notification partner user lookup error:", userError);
+    return null;
+  }
+
+  if (!user) return null;
+
+  const name =
+    user.first_name ||
+    (user.username ? `@${user.username}` : `Партнёр #${partner.id}`);
+
+  return {
+    id: partner.id,
+    telegramId: user.telegram_id,
+    name
+  };
+};
+
+// Уведомления о новой оплаченной продаже
+const notifyPaidPurchase = async ({
+  purchase,
+  buyer,
+  course,
+  commissionResult
+}) => {
+  try {
+    const directPartnerId = purchase.direct_partner_id || null;
+    const subpartnerId = purchase.subpartner_id || null;
+
+    const [directPartner, subpartner] = await Promise.all([
+      getPartnerNotificationInfo(directPartnerId),
+      getPartnerNotificationInfo(subpartnerId)
+    ]);
+
+    const buyerName =
+      buyer.first_name ||
+      (buyer.username ? `@${buyer.username}` : "Не указано");
+
+    const courseName = escapeHTML(course.title || course.slug);
+    const saleAmount = formatRubles(purchase.amount);
+
+    const directCommission =
+      commissionResult.result === "paid_with_commissions"
+        ? formatCommission(commissionResult.direct_commission)
+        : formatRubles(0);
+
+    const subpartnerCommission =
+      commissionResult.result === "paid_with_commissions"
+        ? formatCommission(commissionResult.subpartner_commission)
+        : formatRubles(0);
+
+    const directName = directPartner
+      ? escapeHTML(directPartner.name)
+      : directPartnerId
+        ? `Партнёр #${escapeHTML(directPartnerId)}`
+        : "Нет";
+
+    const subpartnerName = subpartner
+      ? escapeHTML(subpartner.name)
+      : subpartnerId
+        ? `Партнёр #${escapeHTML(subpartnerId)}`
+        : "Нет";
+
+    // Один Telegram ID может занимать несколько ролей.
+    // В таком случае все уведомления объединяются в одно сообщение.
+    const notifications = new Map();
+
+    const addNotification = (telegramId, message) => {
+      if (!telegramId) return;
+
+      const key = String(telegramId);
+
+      if (!notifications.has(key)) {
+        notifications.set(key, []);
+      }
+
+      notifications.get(key).push(message);
+    };
+
+    // Уведомление прямому партнёру
+    if (
+      directPartner?.telegramId &&
+      commissionResult.result === "paid_with_commissions" &&
+      Number(commissionResult.direct_commission) > 0
+    ) {
+      addNotification(
+        directPartner.telegramId,
+        "<b>У ВАС НОВАЯ ПРОДАЖА</b>\n\n" +
+          `Курс: <b>${courseName}</b>\n` +
+          `Сумма продажи: <b>${saleAmount}</b>\n` +
+          `Ваша комиссия: <b>${directCommission}</b>`
+      );
+    }
+
+    // Уведомление субпартнёру
+    if (
+      subpartner?.telegramId &&
+      commissionResult.result === "paid_with_commissions" &&
+      Number(commissionResult.subpartner_commission) > 0
+    ) {
+      addNotification(
+        subpartner.telegramId,
+        "<b>ПРОДАЖА В ВАШЕЙ КОМАНДЕ</b>\n\n" +
+          `Партнёр: <b>${escapeHTML(directPartner?.name || "Не определён")}</b>\n` +
+          `Курс: <b>${courseName}</b>\n` +
+          `Сумма продажи: <b>${saleAmount}</b>\n` +
+          `Ваша комиссия: <b>${subpartnerCommission}</b>`
+      );
+    }
+
+    // Уведомление администратору
+    const adminMessage =
+      "<b>НОВАЯ ОПЛАЧЕННАЯ ПРОДАЖА</b>\n\n" +
+      `Покупатель: <b>${escapeHTML(buyerName)}</b>\n` +
+      `Telegram ID покупателя: ${buyer.telegram_id}\n` +
+      `Курс: <b>${courseName}</b>\n` +
+      `Сумма продажи: <b>${saleAmount}</b>\n\n` +
+      "<b>ПАРТНЁРСКАЯ СТРУКТУРА</b>\n" +
+      `Прямой партнёр: <b>${directName}</b>\n` +
+      `Комиссия прямого партнёра: <b>${directCommission}</b>\n` +
+      `Субпартнёр: <b>${subpartnerName}</b>\n` +
+      `Комиссия субпартнёра: <b>${subpartnerCommission}</b>`;
+
+    addNotification(ADMIN_TELEGRAM_ID, adminMessage);
+
+    // Отправляем одно сообщение каждому уникальному Telegram ID
+    for (const [telegramId, messages] of notifications.entries()) {
+      const combinedMessage = messages.join("\n\n━━━━━━━━━━━━━━\n\n");
+
+      await sendPartnerNotification(telegramId, combinedMessage);
+    }
+  } catch (error) {
+    // Ошибка уведомления не отменяет уже подтверждённую оплату
+    console.error("Paid purchase notification error:", error);
+  }
 };
 
 const deletePreviousMessage = async (chatId, messageId) => {
@@ -367,7 +578,7 @@ const confirmPurchase = async (chatId, telegramUser, purchaseId) => {
 
   const { data: purchase, error: purchaseError } = await supabase
     .from("purchases")
-    .select("id, user_id, course_id, amount, status")
+    .select("id, user_id, course_id, amount, status, direct_partner_id, subpartner_id")
     .eq("id", id)
     .maybeSingle();
 
@@ -403,7 +614,7 @@ const confirmPurchase = async (chatId, telegramUser, purchaseId) => {
 
   const { data: user, error: userError } = await supabase
     .from("users")
-    .select("telegram_id")
+    .select("telegram_id, first_name, username")
     .eq("id", purchase.user_id)
     .maybeSingle();
 
@@ -492,6 +703,15 @@ const confirmPurchase = async (chatId, telegramUser, purchaseId) => {
   } catch (error) {
     console.error("Auto approval after payment error:", error);
   }
+
+  // Уведомления отправляются только после нового успешного подтверждения.
+  // Повторная команда /paid не приведёт к повторным уведомлениям.
+  await notifyPaidPurchase({
+    purchase,
+    buyer: user,
+    course,
+    commissionResult
+  });
 
   let resultText =
     `<b>ОПЛАТА ПОДТВЕРЖДЕНА</b>\n\n` +
