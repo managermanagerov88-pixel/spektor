@@ -250,7 +250,7 @@ async function showWelcome(chatId, withPhoto = false) {
   await sendMessage(chatId, text, keyboard);
 }
 
-async function showTerms(chatId, backAction = "welcome") {
+async function showTerms(chatId, backAction = "welcome_new") {
   const text =
     `<b>УСЛОВИЯ СОТРУДНИЧЕСТВА SPEKTOR</b>\n\n` +
 
@@ -1415,16 +1415,23 @@ async function handleCallback(callback) {
   }
 
   if (action === "terms_welcome") {
-    await showTerms(chatId, "welcome");
+    await showTerms(chatId, "welcome_new");
     return;
   }
 
   // Совместимость со старыми кнопками условий.
   if (action === "terms") {
-    await showTerms(chatId, "welcome");
+    await showTerms(chatId, "welcome_new");
     return;
   }
 
+  // Возврат к новому приветствию с фотографией.
+  if (action === "welcome_new") {
+    await showWelcome(chatId, true);
+    return;
+  }
+
+  // Старое действие оставлено для совместимости со старыми кнопками.
   if (action === "welcome") {
     await showWelcome(chatId, false);
     return;
