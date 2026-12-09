@@ -1,4 +1,3 @@
-
 import { createClient } from "@supabase/supabase-js";
 import { randomBytes } from "crypto";
 
@@ -335,26 +334,128 @@ async function showLinks(chatId, partner) {
   );
 }
 
-// Команда с подробной статистикой каждого приглашённого партнёра.
-async function showTeam(chatId, partner) {
+// Загружает реальные продажи и начисления партнёра.
+async function getTeamMemberStats(ownerPartner, memberPartner) {
+  const { data: purchases, error: purchasesError } = await supabase
+    .from("purchases")
+    .select("id, amount, direct_partner_id")
+    .eq("direct_partner_id", memberPartner.id)
+    .eq("status", "paid")
+    .eq("is_test", false);
+
+  if (purchasesError) throw purchasesError;
+
+  const purchaseIds = (purchases || []).map((item) => item.id);
+
+  let commissions = [];
+
+  if (purchaseIds.length) {
+    const { data, error } = await supabase
+      .from("partner_commissions")
+      .select(
+        "purchase_id, direct_partner_id, subpartner_id, direct_commission, subpartner_commission, status"
+      )
+      .in("purchase_id", purchaseIds);
+
+    if (error) throw error;
+
+    commissions = data || [];
+  }
+
+  const { count: invitedCount, error: invitedError } = await supabase
+    .from("partners")
+    .select("id", { count: "exact", head: true })
+    .eq("referrer_partner_id", memberPartner.id);
+
+  if (invitedError) throw invitedError;
+
+  const directSales = purchases?.length || 0;
+
+  const turnover = (purchases || []).reduce(
+    (sum, item) => sum + Number(item.amount || 0),
+    0
+  );
+
+  const ownDirectRows = commissions.filter(
+    (item) =>
+      item.direct_partner_id === memberPartner.id
+  );
+
+  const ownerSubRows = commissions.filter(
+    (item) =>
+      item.direct_partner_id === memberPartner.id &&
+      item.subpartner_id === ownerPartner.id
+  );
+
+  const sumByStatus = (rows, field, status) =>
+    rows
+      .filter((item) => item.status === status)
+      .reduce(
+        (sum, item) => sum + Number(item[field] || 0),
+        0
+      );
+
+  const ownAccrued = sumByStatus(
+    ownDirectRows,
+    "direct_commission",
+    "accrued"
+  );
+
+  const ownPaid = sumByStatus(
+    ownDirectRows,
+    "direct_commission",
+    "paid"
+  );
+
+  const ownerAccrued = sumByStatus(
+    ownerSubRows,
+    "subpartner_commission",
+    "accrued"
+  );
+
+  const ownerPaid = sumByStatus(
+    ownerSubRows,
+    "subpartner_commission",
+    "paid"
+  );
+
+  return {
+    directSales,
+    invitedCount: invitedCount || 0,
+    turnover,
+    level: getCommissionLevel(directSales),
+    ownAccrued,
+    ownPaid,
+    ownerAccrued,
+    ownerPaid,
+  };
+}
+
+// Список партнёров. targetPartner — владелец отображаемого списка.
+// backPartnerId — ID партнёра, к карточке которого можно вернуться.
+async function showTeam(chatId, targetPartner, backPartnerId = null) {
   const { data: team, error: teamError } = await supabase
     .from("partners")
     .select("id, user_id, created_at")
-    .eq("referrer_partner_id", partner.id)
+    .eq("referrer_partner_id", targetPartner.id)
     .order("created_at", { ascending: false });
 
   if (teamError) throw teamError;
 
+  const backAction = backPartnerId
+    ? `team_back_${backPartnerId}`
+    : "dashboard";
+
   if (!team?.length) {
     await sendMessage(
       chatId,
-      "👥 Пока у тебя нет приглашённых партнёров.",
-      [[{ text: "Назад", callback_data: "dashboard" }]]
+      `👥 <b>КОМАНДА SPEKTOR</b>\n\n` +
+        `У этого партнёра пока нет приглашённых участников.`,
+      [[{ text: "Назад", callback_data: backAction }]]
     );
     return;
   }
 
-  const teamIds = team.map((item) => item.id);
   const userIds = team.map((item) => item.user_id);
 
   const { data: users, error: usersError } = await supabase
@@ -364,92 +465,95 @@ async function showTeam(chatId, partner) {
 
   if (usersError) throw usersError;
 
-  // Реальные оплаченные прямые продажи участников команды.
-  const { data: purchases, error: purchasesError } = await supabase
-    .from("purchases")
-    .select("id, direct_partner_id")
-    .in("direct_partner_id", teamIds)
-    .eq("status", "paid")
-    .eq("is_test", false);
-
-  if (purchasesError) throw purchasesError;
-
-  const purchaseIds = (purchases || []).map((item) => item.id);
-
-  // Начисления текущего партнёра от прямых участников команды.
-  let commissions = [];
-
-  if (purchaseIds.length) {
-    const { data, error } = await supabase
-      .from("partner_commissions")
-      .select("direct_partner_id, subpartner_commission, status")
-      .in("purchase_id", purchaseIds)
-      .eq("subpartner_id", partner.id);
-
-    if (error) throw error;
-
-    commissions = data || [];
-  }
-
-  // Количество партнёров, приглашённых каждым участником.
-  const { data: invitedPartners, error: invitedError } = await supabase
-    .from("partners")
-    .select("referrer_partner_id")
-    .in("referrer_partner_id", teamIds);
-
-  if (invitedError) throw invitedError;
-
-  const lines = team.map((item, index) => {
+  const buttons = team.map((item) => {
     const user = (users || []).find(
       (u) => u.id === item.user_id
     );
 
-    const name = escapeHtml(getPersonName(user));
+    const name = getPersonName(user);
 
-    const directSales = (purchases || []).filter(
-      (p) => p.direct_partner_id === item.id
-    ).length;
-
-    const invitedCount = (invitedPartners || []).filter(
-      (p) => p.referrer_partner_id === item.id
-    ).length;
-
-    const childCommissions = commissions.filter(
-      (c) => c.direct_partner_id === item.id
-    );
-
-    const accrued = childCommissions
-      .filter((c) => c.status === "accrued")
-      .reduce(
-        (sum, c) => sum + Number(c.subpartner_commission || 0),
-        0
-      );
-
-    const paid = childCommissions
-      .filter((c) => c.status === "paid")
-      .reduce(
-        (sum, c) => sum + Number(c.subpartner_commission || 0),
-        0
-      );
-
-    const total = accrued + paid;
-
-    return (
-      `<b>${index + 1}. ${name}</b>\n` +
-      `   📦 Оплаченных прямых продаж: <b>${directSales}</b>\n` +
-      `   👥 Приглашённых партнёров: <b>${invitedCount}</b>\n` +
-      `   🤝 Твои начисления от него: <b>${money(total)}</b>\n` +
-      `   ⏳ К выплате: ${money(accrued)}\n` +
-      `   ✅ Выплачено: ${money(paid)}`
-    );
+    return [{
+      text: `👤 ${name}`.slice(0, 60),
+      callback_data: `team_member_${targetPartner.id}_${item.id}`,
+    }];
   });
 
   await sendMessage(
     chatId,
     `👥 <b>МОЯ КОМАНДА SPEKTOR</b>\n\n` +
-      `Всего приглашённых партнёров: <b>${team.length}</b>\n\n` +
-      lines.join("\n\n"),
-    [[{ text: "Назад", callback_data: "dashboard" }]]
+      `Партнёров в этом списке: <b>${team.length}</b>\n\n` +
+      `Выбери партнёра, чтобы открыть его статистику:`,
+    [
+      ...buttons,
+      [{ text: "Назад", callback_data: backAction }],
+    ]
+  );
+}
+
+// Карточка участника команды.
+async function showTeamMember(
+  chatId,
+  ownerPartner,
+  parentPartner,
+  memberPartner
+) {
+  const { data: user, error: userError } = await supabase
+    .from("users")
+    .select("id, first_name, username")
+    .eq("id", memberPartner.user_id)
+    .maybeSingle();
+
+  if (userError) throw userError;
+
+  const stats = await getTeamMemberStats(
+    ownerPartner,
+    memberPartner
+  );
+
+  const name = escapeHtml(getPersonName(user));
+
+  const username = user?.username
+    ? `@${escapeHtml(user.username)}`
+    : "Не указан";
+
+  const ownerTotal = stats.ownerAccrued + stats.ownerPaid;
+  const ownTotal = stats.ownAccrued + stats.ownPaid;
+
+  const keyboard = [
+    [{
+      text: "👥 Команда этого партнёра",
+      callback_data: `team_children_${memberPartner.id}`,
+    }],
+    [{
+      text: "Назад к команде",
+      callback_data: `team_back_${parentPartner.id}`,
+    }],
+  ];
+
+  await sendMessage(
+    chatId,
+    `👤 <b>КАРТОЧКА ПАРТНЁРА</b>\n\n` +
+      `<b>${name}</b>\n` +
+      `Username: ${username}\n` +
+      `ID партнёра: <code>${memberPartner.id}</code>\n\n` +
+
+      `📊 <b>ЕГО СТАТИСТИКА</b>\n` +
+      `Оплаченных прямых продаж: <b>${stats.directSales}</b>\n` +
+      `Приглашённых партнёров: <b>${stats.invitedCount}</b>\n` +
+      `Оборот прямых продаж: <b>${money(stats.turnover)}</b>\n` +
+      `Текущая ставка: <b>${stats.level.label}</b>\n` +
+      `${getProgressText(stats.directSales, stats.level)}\n\n` +
+
+      `💵 <b>ЕГО НАЧИСЛЕНИЯ</b>\n` +
+      `Всего начислено: <b>${money(ownTotal)}</b>\n` +
+      `Ожидает выплаты: <b>${money(stats.ownAccrued)}</b>\n` +
+      `Выплачено: <b>${money(stats.ownPaid)}</b>\n\n` +
+
+      `🤝 <b>ТВОИ НАЧИСЛЕНИЯ ОТ НЕГО</b>\n` +
+      `Всего: <b>${money(ownerTotal)}</b>\n` +
+      `Ожидает выплаты: <b>${money(stats.ownerAccrued)}</b>\n` +
+      `Выплачено: <b>${money(stats.ownerPaid)}</b>`,
+    keyboard
   );
 }
 
@@ -574,8 +678,6 @@ function calculatePartnerStats(partner, purchases, commissions) {
     (p) => p.direct_partner_id === partner.id
   );
 
-  const directIds = new Set(directPurchases.map((p) => p.id));
-
   const subPurchases = purchases.filter(
     (p) => p.subpartner_id === partner.id
   );
@@ -636,9 +738,8 @@ function calculatePartnerStats(partner, purchases, commissions) {
 // -------------------- АДМИН-АНАЛИТИКА --------------------
 
 async function showAdminStats(chatId) {
-  const [purchases, commissions, partners] = await Promise.all([
+  const [purchases, partners] = await Promise.all([
     getRealPaidPurchases(),
-    null,
     getPartnerDirectory(),
   ]);
 
@@ -696,10 +797,9 @@ async function showAdminStats(chatId) {
 }
 
 async function showAdminPartners(chatId) {
-  const [partners, purchases, commissions] = await Promise.all([
+  const [partners, purchases] = await Promise.all([
     getPartnerDirectory(),
     getRealPaidPurchases(),
-    null,
   ]);
 
   const realCommissions = await getRealCommissions(purchases);
@@ -1192,6 +1292,138 @@ async function handleCallback(callback) {
     return;
   }
 
+  // Открытие списка команды самого пользователя.
+  if (action === "team") {
+    await showTeam(chatId, partner);
+    return;
+  }
+
+  // Возврат к списку команды выбранного партнёра.
+  if (action.startsWith("team_back_")) {
+    const parentId = Number(action.replace("team_back_", ""));
+
+    if (!Number.isInteger(parentId) || parentId <= 0) {
+      await showTeam(chatId, partner);
+      return;
+    }
+
+    if (parentId === partner.id) {
+      await showTeam(chatId, partner);
+      return;
+    }
+
+    // Разрешаем возврат только к непосредственному участнику своей команды.
+    const { data: parent, error: parentError } = await supabase
+      .from("partners")
+      .select("id, user_id, referrer_partner_id, is_active")
+      .eq("id", parentId)
+      .eq("referrer_partner_id", partner.id)
+      .maybeSingle();
+
+    if (parentError) throw parentError;
+
+    if (!parent || !parent.is_active) {
+      await sendMessage(chatId, "Партнёр не найден в твоей команде.");
+      return;
+    }
+
+    await showTeam(chatId, parent, partner.id);
+    return;
+  }
+
+  // Открытие списка приглашённых выбранным участником партнёров.
+  if (action.startsWith("team_children_")) {
+    const memberId = Number(action.replace("team_children_", ""));
+
+    if (!Number.isInteger(memberId) || memberId <= 0) {
+      await sendMessage(chatId, "Некорректный партнёр.");
+      return;
+    }
+
+    const { data: member, error: memberError } = await supabase
+      .from("partners")
+      .select("id, user_id, referrer_partner_id, is_active")
+      .eq("id", memberId)
+      .eq("referrer_partner_id", partner.id)
+      .maybeSingle();
+
+    if (memberError) throw memberError;
+
+    if (!member || !member.is_active) {
+      await sendMessage(chatId, "Нет доступа к этой команде.");
+      return;
+    }
+
+    await showTeam(chatId, member, partner.id);
+    return;
+  }
+
+  // Открытие карточки участника.
+  // Формат callback: team_member_PARENT_ID_MEMBER_ID
+  if (action.startsWith("team_member_")) {
+    const ids = action.replace("team_member_", "").split("_");
+    const parentId = Number(ids[0]);
+    const memberId = Number(ids[1]);
+
+    if (
+      !Number.isInteger(parentId) ||
+      !Number.isInteger(memberId) ||
+      parentId <= 0 ||
+      memberId <= 0
+    ) {
+      await sendMessage(chatId, "Некорректные данные партнёра.");
+      return;
+    }
+
+    let parentPartner = null;
+
+    if (parentId === partner.id) {
+      parentPartner = partner;
+    } else {
+      // Для второго уровня родитель карточки должен быть
+      // непосредственным участником команды пользователя.
+      const { data: parent, error: parentError } = await supabase
+        .from("partners")
+        .select("id, user_id, referrer_partner_id, is_active")
+        .eq("id", parentId)
+        .eq("referrer_partner_id", partner.id)
+        .maybeSingle();
+
+      if (parentError) throw parentError;
+
+      if (!parent || !parent.is_active) {
+        await sendMessage(chatId, "Нет доступа к этой карточке.");
+        return;
+      }
+
+      parentPartner = parent;
+    }
+
+    // Проверяем, что выбранный партнёр действительно приглашён
+    // тем родителем, чей список сейчас открыт.
+    const { data: member, error: memberError } = await supabase
+      .from("partners")
+      .select("id, user_id, referrer_partner_id, is_active, created_at")
+      .eq("id", memberId)
+      .eq("referrer_partner_id", parentPartner.id)
+      .maybeSingle();
+
+    if (memberError) throw memberError;
+
+    if (!member || !member.is_active) {
+      await sendMessage(chatId, "Партнёр не найден в этой команде.");
+      return;
+    }
+
+    await showTeamMember(
+      chatId,
+      partner,
+      parentPartner,
+      member
+    );
+    return;
+  }
+
   switch (action) {
     case "dashboard":
       await showDashboard(chatId, partner);
@@ -1199,10 +1431,6 @@ async function handleCallback(callback) {
 
     case "links":
       await showLinks(chatId, partner);
-      break;
-
-    case "team":
-      await showTeam(chatId, partner);
       break;
 
     case "balance":
