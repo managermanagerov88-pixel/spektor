@@ -375,6 +375,169 @@ async function registerPartner(userId, referralCode = null) {
   return data;
 }
 
+// -------------------- КОШЕЛЁК ДЛЯ ВЫПЛАТ --------------------
+
+function getWalletNetworkName(network) {
+  if (network === "TRC20") return "USDT TRC20";
+  if (network === "TON") return "USDT TON";
+  return "Не выбрана";
+}
+
+async function showWallet(chatId, partner) {
+  const hasWallet =
+    Boolean(partner.payout_wallet_address) &&
+    Boolean(partner.payout_wallet_network);
+
+  const text = hasWallet
+    ? (
+        `👛 <b>КОШЕЛЁК ДЛЯ ВЫПЛАТ</b>\n\n` +
+        `Сеть: <b>${getWalletNetworkName(partner.payout_wallet_network)}</b>\n\n` +
+        `Адрес:\n<code>${escapeHtml(partner.payout_wallet_address)}</code>\n\n` +
+        `<i>Проверь адрес и сеть. При выплате средства будут отправляться именно на эти реквизиты.</i>`
+      )
+    : (
+        `👛 <b>КОШЕЛЁК ДЛЯ ВЫПЛАТ</b>\n\n` +
+        `Кошелёк пока не настроен.\n\n` +
+        `Укажи адрес, на который в дальнейшем хочешь получать выплаты в USDT.\n\n` +
+        `Сначала выбери сеть, затем отправь адрес кошелька.`
+      );
+
+  await sendMessage(
+    chatId,
+    text,
+    [
+      [{
+        text: hasWallet ? "Изменить кошелёк" : "Добавить кошелёк",
+        callback_data: "wallet_set",
+        style: "success",
+      }],
+      [{ text: "Назад в кабинет", callback_data: "dashboard" }],
+    ]
+  );
+}
+
+async function showWalletNetworks(chatId) {
+  await sendMessage(
+    chatId,
+    `🌐 <b>ВЫБОР СЕТИ</b>\n\n` +
+      `Выбери сеть, в которой находится твой USDT.\n\n` +
+      `• <b>TRC20</b> — сеть TRON\n` +
+      `• <b>TON</b> — сеть TON\n\n` +
+      `<i>Важно: адреса и сети несовместимы. Выбирай сеть, поддерживаемую твоим кошельком.</i>`,
+    [
+      [{ text: "USDT TRC20", callback_data: "wallet_network_trc20" }],
+      [{ text: "USDT TON", callback_data: "wallet_network_ton" }],
+      [{ text: "Отмена", callback_data: "wallet_cancel" }],
+    ]
+  );
+}
+
+async function startWalletAddressInput(chatId, partner, network) {
+  const { error } = await supabase
+    .from("partners")
+    .update({
+      payout_wallet_pending_network: network,
+    })
+    .eq("id", partner.id);
+
+  if (error) throw error;
+
+  await sendMessage(
+    chatId,
+    `✉️ <b>АДРЕС КОШЕЛЬКА</b>\n\n` +
+      `Выбрана сеть: <b>${getWalletNetworkName(network)}</b>\n\n` +
+      `Теперь отправь следующим сообщением адрес своего USDT-кошелька.\n\n` +
+      `<i>Скопируй адрес непосредственно из приложения своего кошелька. Не отправляй seed-фразу, пароль или приватный ключ.</i>`,
+    [[{ text: "Отмена", callback_data: "wallet_cancel" }]]
+  );
+}
+
+function isValidWalletAddress(address, network) {
+  if (!address || /\s/.test(address)) return false;
+
+  if (network === "TRC20") {
+    return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address);
+  }
+
+  if (network === "TON") {
+    const friendlyAddress = /^[A-Za-z0-9_-]{48}$/.test(address);
+    const rawAddress = /^0:[0-9a-fA-F]{64}$/.test(address);
+
+    return friendlyAddress || rawAddress;
+  }
+
+  return false;
+}
+
+async function handleWalletAddress(message, partner) {
+  const chatId = message.chat.id;
+  const address = (message.text || "").trim();
+  const network = partner.payout_wallet_pending_network;
+
+  if (!network) return false;
+
+  if (!isValidWalletAddress(address, network)) {
+    await sendMessage(
+      chatId,
+      `⚠️ <b>АДРЕС НЕ ПРОШЁЛ ПРОВЕРКУ</b>\n\n` +
+        `Похоже, адрес не соответствует формату сети <b>${getWalletNetworkName(network)}</b>.\n\n` +
+        `Проверь адрес и отправь его ещё раз. Не добавляй пробелы или пояснения.`,
+      [[{ text: "Отмена", callback_data: "wallet_cancel" }]]
+    );
+
+    return true;
+  }
+
+  const { data, error } = await supabase
+    .from("partners")
+    .update({
+      payout_wallet_address: address,
+      payout_wallet_network: network,
+      payout_wallet_updated_at: new Date().toISOString(),
+      payout_wallet_pending_network: null,
+    })
+    .eq("id", partner.id)
+    .select("*")
+    .single();
+
+  if (error) throw error;
+
+  await sendMessage(
+    chatId,
+    `✅ <b>КОШЕЛЁК СОХРАНЁН</b>\n\n` +
+      `Сеть: <b>${getWalletNetworkName(data.payout_wallet_network)}</b>\n\n` +
+      `Адрес:\n<code>${escapeHtml(data.payout_wallet_address)}</code>\n\n` +
+      `<i>Перед будущей выплатой реквизиты можно будет проверить и изменить.</i>`,
+    [
+      [{ text: "Открыть кошелёк", callback_data: "wallet" }],
+      [{ text: "В кабинет", callback_data: "dashboard" }],
+    ]
+  );
+
+  return true;
+}
+
+async function cancelWalletSetup(chatId, partner) {
+  const { error } = await supabase
+    .from("partners")
+    .update({
+      payout_wallet_pending_network: null,
+    })
+    .eq("id", partner.id);
+
+  if (error) throw error;
+
+  const { data: refreshedPartner, error: partnerError } = await supabase
+    .from("partners")
+    .select("*")
+    .eq("id", partner.id)
+    .single();
+
+  if (partnerError) throw partnerError;
+
+  await showWallet(chatId, refreshedPartner);
+}
+
 // -------------------- ПАРТНЁРСКИЙ КАБИНЕТ --------------------
 
 async function showDashboard(chatId, partner) {
@@ -450,6 +613,7 @@ async function showDashboard(chatId, partner) {
         { text: "👥 Моя команда", callback_data: "team" },
       ],
       [{ text: "💰 Мой баланс", callback_data: "balance" }],
+      [{ text: "👛 Кошелёк для выплат", callback_data: "wallet" }],
       [{ text: "Условия сотрудничества", callback_data: "terms_dashboard" }],
       [{ text: "Поддержка", url: SUPPORT_URL }],
     ]
@@ -1521,6 +1685,29 @@ async function handleMessage(message) {
     return;
   }
 
+  // Проверяем, ожидает ли партнёр адрес кошелька.
+  const { data: user, error: userError } = await supabase
+    .from("users")
+    .select("id")
+    .eq("telegram_id", message.from.id)
+    .maybeSingle();
+
+  if (userError) throw userError;
+
+  if (user) {
+    const partner = await getPartner(user.id);
+
+    if (
+      partner &&
+      partner.is_active &&
+      partner.payout_wallet_pending_network
+    ) {
+      const handled = await handleWalletAddress(message, partner);
+
+      if (handled) return;
+    }
+  }
+
   await sendMessage(
     chatId,
     "Используй команду /start, чтобы открыть партнёрский кабинет."
@@ -1649,6 +1836,32 @@ async function handleCallback(callback) {
   // Старое действие оставлено для совместимости со старыми кнопками.
   if (action === "welcome") {
     await showWelcome(chatId, false);
+    return;
+  }
+
+  // Раздел кошелька.
+  if (action === "wallet") {
+    await showWallet(chatId, partner);
+    return;
+  }
+
+  if (action === "wallet_set") {
+    await showWalletNetworks(chatId);
+    return;
+  }
+
+  if (action === "wallet_network_trc20") {
+    await startWalletAddressInput(chatId, partner, "TRC20");
+    return;
+  }
+
+  if (action === "wallet_network_ton") {
+    await startWalletAddressInput(chatId, partner, "TON");
+    return;
+  }
+
+  if (action === "wallet_cancel") {
+    await cancelWalletSetup(chatId, partner);
     return;
   }
 
